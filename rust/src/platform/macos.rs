@@ -6,6 +6,7 @@
 //! Höhe des Hauptbildschirms (der mit der Menüleiste).
 
 use crate::core::art::{CANVAS_H, CANVAS_W, Pose};
+use super::meter::Meter;
 use crate::core::probe::{Area, ProbeApp, snap, unit_px};
 use crate::render::Canvas;
 use block2::RcBlock;
@@ -33,11 +34,8 @@ struct Mac {
     unit_px: u32,
     /// Höhe des Hauptbildschirms, zum Umrechnen von y.
     primary_h: f64,
-    started: Instant,
-    /// Messpunkt nach den ersten 2 s (Zeit, Rechenzeit, Bilder), damit der Start nicht mitzählt.
-    warm: Option<(f64, f64, u64)>,
+    meter: Meter,
     last: Instant,
-    frames: u64,
     seconds: Option<f64>,
     /// Arbeitsbereich, höchstens alle 0,5 s neu abgefragt.
     area: Area,
@@ -76,10 +74,8 @@ pub fn run_probe(seconds: Option<f64>) -> Result<(), String> {
         scale,
         unit_px: upx,
         primary_h,
-        started: now,
-        warm: None,
+        meter: Meter::new(now),
         last: now,
-        frames: 0,
         seconds,
         area,
         area_checked: now,
@@ -164,7 +160,7 @@ fn tick(state: &Rc<RefCell<Mac>>) {
         let now = Instant::now();
         let dt = now.duration_since(s.last).as_secs_f64();
         s.last = now;
-        s.frames += 1;
+        s.meter.frame(now, cpu_seconds);
 
         if now.duration_since(s.area_checked).as_secs_f64() >= 0.5 {
             let Some(mtm) = MainThreadMarker::new() else { return };
@@ -194,12 +190,9 @@ fn tick(state: &Rc<RefCell<Mac>>) {
             s.panel.setIgnoresMouseEvents(!catching);
         }
 
-        let elapsed = s.started.elapsed().as_secs_f64();
-        if s.warm.is_none() && elapsed >= 2.0 {
-            s.warm = Some((elapsed, cpu_seconds(), s.frames));
-        }
-        if s.seconds.is_some_and(|limit| elapsed >= limit) {
-            report_and_exit(&s);
+        if s.seconds.is_some_and(|limit| s.meter.elapsed(now) >= limit) {
+            println!("{}", s.meter.report(Instant::now(), cpu_seconds()));
+            std::process::exit(0);
         }
         s.app.desired_fps()
     };
@@ -230,7 +223,7 @@ fn install_mouse_monitor(state: &Rc<RefCell<Mac>>) {
     let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
         let kind = unsafe { event.as_ref() }.r#type();
         let mut s = st.borrow_mut();
-        let now = s.started.elapsed().as_secs_f64();
+        let now = s.meter.elapsed(Instant::now());
         let m = NSEvent::mouseLocation();
         let (x, y) = (m.x, s.primary_h - m.y);
         match kind {
@@ -246,19 +239,6 @@ fn install_mouse_monitor(state: &Rc<RefCell<Mac>>) {
     let mask = NSEventMask::LeftMouseDown | NSEventMask::LeftMouseDragged | NSEventMask::LeftMouseUp;
     let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
     std::mem::forget(monitor); // bleibt für die ganze Laufzeit
-}
-
-fn report_and_exit(s: &Mac) -> ! {
-    let elapsed = s.started.elapsed().as_secs_f64();
-    // Ab dem Messpunkt nach 2 s, bei sehr kurzen Läufen ab dem Start.
-    let (t0, cpu0, frames0) = s.warm.filter(|w| elapsed - w.0 >= 1.0).unwrap_or((0.0, 0.0, 0));
-    let span = elapsed - t0;
-    println!(
-        "Probelauf: {elapsed:.1} s, {:.1} Bilder/s, Rechenlast {:.1} %",
-        (s.frames - frames0) as f64 / span,
-        (cpu_seconds() - cpu0) / span * 100.0
-    );
-    std::process::exit(0);
 }
 
 /// Bisher verbrauchte Rechenzeit dieses Programms in Sekunden.
