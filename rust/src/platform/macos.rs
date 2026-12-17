@@ -4,21 +4,28 @@
 //! Fenstern, ist auf allen Spaces und fängt Klicks nur, solange der Mauszeiger auf Clawd selbst
 //! steht. Koordinaten: AppKit zählt y von unten, der Kern von oben; umgerechnet wird über die
 //! Höhe des Hauptbildschirms (der mit der Menüleiste).
+//!
+//! Gezeichnet wird in einer eigenen Ansicht (`ClawdView`), die auch die Mausereignisse direkt
+//! bekommt, wie `PetView` in der Swift-App. Ein `NSImageView` wäre ein Steuerelement: Bei einem
+//! Klick startet AppKit dafür eine eigene Verfolgungsschleife, deren Ereignisse ein lokaler
+//! Event-Monitor nicht sieht – das Loslassen käme dann nie an.
 
-use crate::core::art::{CANVAS_H, CANVAS_W, Pose};
 use super::meter::Meter;
+use crate::core::art::{CANVAS_H, CANVAS_W, Pose};
 use crate::core::probe::{Area, ProbeApp, snap, unit_px};
 use crate::render::Canvas;
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly};
+use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSBitmapImageRep, NSColor, NSColorSpace,
-    NSDeviceRGBColorSpace, NSEvent, NSEventMask, NSEventType, NSFloatingWindowLevel, NSImage, NSImageScaling,
-    NSImageView, NSPanel, NSScreen, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSDeviceRGBColorSpace, NSEvent, NSFloatingWindowLevel, NSImage, NSPanel, NSResponder, NSScreen, NSView,
+    NSWindowCollectionBehavior, NSWindowStyleMask,
 };
-use objc2_foundation::{NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSTimer};
-use std::cell::RefCell;
+use objc2_foundation::{
+    NSObject, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSTimer,
+};
+use std::cell::{OnceCell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::Instant;
@@ -26,10 +33,101 @@ use std::time::Instant;
 /// Größe „Mittel“ der Mac-App: 5 Punkte pro Rastereinheit.
 const UNIT: f64 = 5.0;
 
+thread_local! {
+    /// Der Zustand, damit die Mausmethoden der Ansicht an den Kern kommen.
+    static STATE: OnceCell<Rc<RefCell<Mac>>> = const { OnceCell::new() };
+}
+
+#[derive(Default)]
+struct ViewIvars {
+    image: RefCell<Option<Retained<NSImage>>>,
+}
+
+define_class!(
+    // SAFETY:
+    // - NSView hat keine besonderen Anforderungen ans Ableiten; überschrieben werden nur Zeichnen
+    //   und Maus, jeweils mit der Signatur aus AppKit.
+    // - `ClawdView` implementiert kein `Drop`.
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ViewIvars]
+    struct ClawdView;
+
+    unsafe impl NSObjectProtocol for ClawdView {}
+
+    impl ClawdView {
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: NSRect) {
+            if let Some(image) = self.ivars().image.borrow().as_ref() {
+                image.drawInRect(self.bounds());
+            }
+        }
+
+        /// Der erste Klick zählt, auch wenn Clawds Fenster nicht vorne ist.
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, _event: &NSEvent) {
+            mouse(Button::Down);
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, _event: &NSEvent) {
+            mouse(Button::Drag);
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, _event: &NSEvent) {
+            mouse(Button::Up);
+        }
+    }
+);
+
+impl ClawdView {
+    fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(ViewIvars::default());
+        unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
+
+    /// Zeigt ab jetzt dieses Bild.
+    fn show(&self, image: Retained<NSImage>) {
+        *self.ivars().image.borrow_mut() = Some(image);
+        self.setNeedsDisplay(true);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Button {
+    Down,
+    Drag,
+    Up,
+}
+
+/// Gibt einen Mausdruck auf Clawd an den Kern weiter (in globalen Koordinaten, y von oben).
+fn mouse(button: Button) {
+    STATE.with(|cell| {
+        let Some(state) = cell.get() else { return };
+        let Ok(mut s) = state.try_borrow_mut() else { return };
+        let now = s.meter.elapsed(Instant::now());
+        let m = NSEvent::mouseLocation();
+        let (x, y) = (m.x, s.primary_h - m.y);
+        match button {
+            Button::Down => {
+                s.app.mouse_down(now, x, y);
+            }
+            Button::Drag => s.app.mouse_drag(now, x, y),
+            Button::Up => s.app.mouse_up(now, x, y),
+        }
+    });
+}
+
 struct Mac {
     app: ProbeApp,
     panel: Retained<NSPanel>,
-    view: Retained<NSImageView>,
+    view: Retained<ClawdView>,
     scale: f64,
     unit_px: u32,
     /// Höhe des Hauptbildschirms, zum Umrechnen von y.
@@ -61,9 +159,8 @@ pub fn run_probe(seconds: Option<f64>) -> Result<(), String> {
 
     let size = NSSize::new(f64::from(CANVAS_W) * unit, f64::from(CANVAS_H) * unit);
     let panel = make_panel(mtm, size);
-    let view = NSImageView::initWithFrame(NSImageView::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), size));
-    view.setImageScaling(NSImageScaling::ScaleNone);
-    panel.setContentView(Some(&view));
+    let view = ClawdView::new(mtm, NSRect::new(NSPoint::new(0.0, 0.0), size));
+    panel.setContentView(Some(&**view));
     panel.orderFrontRegardless();
 
     let now = Instant::now();
@@ -83,7 +180,9 @@ pub fn run_probe(seconds: Option<f64>) -> Result<(), String> {
         timer: None,
         fps: 0.0,
     }));
-    install_mouse_monitor(&state);
+    STATE.with(|cell| {
+        let _ = cell.set(Rc::clone(&state));
+    });
     tick(&state);
     ns_app.run();
     Ok(())
@@ -175,7 +274,7 @@ fn tick(state: &Rc<RefCell<Mac>>) {
             let mut canvas = Canvas::new(CANVAS_W as u32 * s.unit_px, CANVAS_H as u32 * s.unit_px);
             canvas.draw_pose(&placement.pose, s.unit_px, 0.0, 0.0);
             if let Some(image) = image_from(&canvas, s.view.frame().size) {
-                s.view.setImage(Some(&image));
+                s.view.show(image);
             }
             s.drawn = Some(placement.pose);
         }
@@ -215,30 +314,6 @@ fn schedule(state: &Rc<RefCell<Mac>>, fps: f64) {
     unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
     s.timer = Some(timer);
     s.fps = fps;
-}
-
-/// Gibt Mausereignisse in Clawds Fenster an den Kern weiter (in globalen Koordinaten).
-fn install_mouse_monitor(state: &Rc<RefCell<Mac>>) {
-    let st = Rc::clone(state);
-    let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
-        let kind = unsafe { event.as_ref() }.r#type();
-        let mut s = st.borrow_mut();
-        let now = s.meter.elapsed(Instant::now());
-        let m = NSEvent::mouseLocation();
-        let (x, y) = (m.x, s.primary_h - m.y);
-        match kind {
-            NSEventType::LeftMouseDown => {
-                s.app.mouse_down(now, x, y);
-            }
-            NSEventType::LeftMouseDragged => s.app.mouse_drag(now, x, y),
-            NSEventType::LeftMouseUp => s.app.mouse_up(now, x, y),
-            _ => {}
-        }
-        event.as_ptr()
-    });
-    let mask = NSEventMask::LeftMouseDown | NSEventMask::LeftMouseDragged | NSEventMask::LeftMouseUp;
-    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
-    std::mem::forget(monitor); // bleibt für die ganze Laufzeit
 }
 
 /// Bisher verbrauchte Rechenzeit dieses Programms in Sekunden.
