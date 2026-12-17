@@ -1,0 +1,9 @@
+# Was ./build.sh baut
+Clawd.app/
+
+# macOS
+.DS_Store
+
+# Arbeitsnotizen, nicht Teil der App
+.superpowers/
+docs/
