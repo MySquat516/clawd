@@ -1,0 +1,94 @@
+//! Was Clawd sich bis zum nächsten Start merkt (Port von `Settings` aus Clawd.swift).
+//! Die Schlüssel heißen wie in der Mac-App. Lesen ist großzügig: Was fehlt oder nicht passt,
+//! bekommt den Standardwert, eine kaputte Datei bringt Clawd nicht zum Absturz.
+
+use serde::Serialize;
+use serde_json::Value;
+
+/// Höchstens so viele Clawds.
+pub const MAX_PETS: usize = 12;
+/// Die Größen Klein, Mittel und Groß in Punkten pro Rastereinheit.
+pub const SIZES: [f64; 3] = [3.0, 5.0, 7.0];
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub pet_count: usize,
+    pub unit: f64,
+    pub walk_on_windows: bool,
+    pub thought_bubbles: bool,
+    pub follow_claude: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { pet_count: 1, unit: 5.0, walk_on_windows: true, thought_bubbles: true, follow_claude: true }
+    }
+}
+
+impl Settings {
+    pub fn from_json(text: &str) -> Settings {
+        let defaults = Settings::default();
+        let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else { return defaults };
+        let flag = |key: &str, default: bool| map.get(key).and_then(Value::as_bool).unwrap_or(default);
+        let pet_count = match map.get("petCount").and_then(Value::as_i64) {
+            Some(n) => n.clamp(1, MAX_PETS as i64) as usize,
+            None => defaults.pet_count,
+        };
+        Settings {
+            pet_count,
+            unit: map.get("unit").and_then(Value::as_f64).filter(|u| SIZES.contains(u)).unwrap_or(defaults.unit),
+            walk_on_windows: flag("walkOnWindows", defaults.walk_on_windows),
+            thought_bubbles: flag("thoughtBubbles", defaults.thought_bubbles),
+            follow_claude: flag("followClaude", defaults.follow_claude),
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        let mut text = serde_json::to_string_pretty(self).expect("Einstellungen lassen sich immer schreiben");
+        text.push('\n');
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_like_the_mac_app() {
+        let d = Settings::default();
+        assert_eq!(
+            d,
+            Settings { pet_count: 1, unit: 5.0, walk_on_windows: true, thought_bubbles: true, follow_claude: true }
+        );
+    }
+
+    #[test]
+    fn round_trip() {
+        let s = Settings { pet_count: 3, unit: 7.0, walk_on_windows: false, thought_bubbles: true, follow_claude: false };
+        assert_eq!(Settings::from_json(&s.to_json()), s);
+    }
+
+    #[test]
+    fn keys_like_the_mac_app() {
+        let text = Settings::default().to_json();
+        for key in ["petCount", "unit", "walkOnWindows", "thoughtBubbles", "followClaude"] {
+            assert!(text.contains(&format!("\"{key}\"")), "{key} fehlt in {text}");
+        }
+        assert!(text.ends_with('\n'));
+    }
+
+    #[test]
+    fn broken_settings_fall_back() {
+        let d = Settings::default();
+        assert_eq!(Settings::from_json("{kaputt"), d);
+        assert_eq!(Settings::from_json("[]"), d);
+        assert_eq!(Settings::from_json(r#"{"petCount":"drei","unit":4,"walkOnWindows":"ja"}"#), d);
+        assert_eq!(Settings::from_json(r#"{"petCount":0}"#).pet_count, 1);
+        assert_eq!(Settings::from_json(r#"{"petCount":-3}"#).pet_count, 1);
+        assert_eq!(Settings::from_json(r#"{"petCount":99}"#).pet_count, MAX_PETS);
+        assert_eq!(Settings::from_json(r#"{"unit":3}"#).unit, 3.0);
+        assert!(!Settings::from_json(r#"{"followClaude":false}"#).follow_claude);
+    }
+}

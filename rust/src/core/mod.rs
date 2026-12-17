@@ -7,3 +7,4 @@ pub mod rng;
 pub mod words;
 pub mod claude;
 pub mod hooks;
+pub mod settings;
