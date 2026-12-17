@@ -3,3 +3,5 @@
 
 pub mod art;
 pub mod probe;
+pub mod rng;
+pub mod words;
