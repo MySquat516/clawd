@@ -44,11 +44,14 @@ mod tests {
 
     /// Die Liste `static let <name> = [...]` aus Clawd.swift, ohne Kommentare.
     fn swift_list(name: &str) -> Vec<String> {
-        let start = SWIFT.find(&format!("static let {name} = [")).expect(name);
-        let body = &SWIFT[start..];
-        let end = body.find("]\n").expect("Ende der Liste");
+        swift_list_in(SWIFT, name)
+    }
+
+    fn swift_list_in(swift: &str, name: &str) -> Vec<String> {
+        let start = swift.find(&format!("static let {name} = [")).expect(name);
         let mut out = Vec::new();
-        for line in body[..end].lines() {
+        // lines() schneidet \n und \r\n ab; die Liste endet mit der Zeile, die auf „]“ endet.
+        for line in swift[start..].lines() {
             let line = line.split("//").next().unwrap_or("");
             let mut rest = line;
             while let Some(a) = rest.find('"') {
@@ -56,8 +59,11 @@ mod tests {
                 out.push(rest[a + 1..a + 1 + b].to_string());
                 rest = &rest[a + 1 + b + 1..];
             }
+            if line.trim_end().ends_with(']') {
+                return out;
+            }
         }
-        out
+        panic!("Ende der Liste {name}")
     }
 
     fn all() -> [(&'static str, &'static [&'static str]); 10] {
@@ -82,6 +88,15 @@ mod tests {
         }
         let lens: Vec<usize> = all().iter().map(|(_, l)| l.len()).collect();
         assert_eq!(lens, [10, 41, 13, 5, 4, 7, 6, 5, 4, 6]);
+    }
+
+    /// Git holt Clawd.swift unter Windows mit \r\n am Zeilenende.
+    #[test]
+    fn reads_the_mac_app_with_windows_line_endings() {
+        let crlf = SWIFT.replace('\n', "\r\n");
+        for (name, list) in all() {
+            assert_eq!(list.to_vec(), swift_list_in(&crlf, name), "{name}");
+        }
     }
 
     #[test]
