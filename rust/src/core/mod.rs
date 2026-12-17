@@ -2,3 +2,4 @@
 //! vollständig prüfen lässt.
 
 pub mod art;
+pub mod probe;
