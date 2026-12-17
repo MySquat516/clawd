@@ -1,12 +1,58 @@
-# Clawd – dein kleiner Claude-Code-Kumpel für den Mac-Schreibtisch
+<p align="center">
+  <img src="assets/icon.png" width="128" height="128" alt="">
+</p>
 
-Clawd ist das orange Pixel-Wesen aus dem Startbildschirm von Claude Code. Er läuft
-unten am Bildschirmrand herum, klettert auf Fenster, schläft ein, wenn du weg bist, und
-denkt mit, während Claude Code für dich arbeitet.
+<h1 align="center">Clawd</h1>
 
-Ein inoffizielles Fan-Projekt, nicht von Anthropic.
+<p align="center">
+  <b>Dein kleiner Claude-Code-Kumpel für den Mac-Schreibtisch</b>
+</p>
 
-## Installieren
+<p align="center">
+  Das orange Pixel-Wesen aus dem Startbildschirm von Claude Code läuft unten an deinem
+  Bildschirmrand herum, klettert auf Fenster, schläft ein, wenn du weg bist, und denkt mit,
+  während Claude Code für dich arbeitet.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&amp;logoColor=white" alt="macOS 13 oder neuer">
+  <img src="https://img.shields.io/badge/Apple--Chip-M1%2B-000000" alt="Mac mit Apple-Chip">
+  <img src="https://img.shields.io/badge/Swift-5-F05138?logo=swift&amp;logoColor=white" alt="Swift 5">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Lizenz-MIT-D97757" alt="Lizenz: MIT"></a>
+</p>
+
+<p align="center">
+  <img src="assets/szenen.png" width="720" alt="Drei Szenen: Clawd denkt nach mit der Blase „✻ Pondering…“, winkt mit „Moin!“ und schläft mit kleinen z über dem Kopf">
+</p>
+
+<p align="center"><sub>Ein inoffizielles Fan-Projekt, nicht von Anthropic.</sub></p>
+
+## 🐾 Was er macht
+
+- 🚶 **Läuft herum**, bleibt stehen, schaut sich um, setzt sich hin, hüpft und winkt, manchmal
+  mit einem Gruß wie „Moin!“, „Servus!“ oder „Ahoi!“
+- 👀 **Schaut deinem Mauszeiger hinterher**, wenn der in der Nähe ist, und blinzelt
+- 💭 **Denkt laut nach**, mit dem Claude-Code-Kringel: `✻ Pondering…`, `✻ Wizarding…` oder auf
+  Deutsch `✻ Tüftelt…`
+- 😴 **Schläft ein**, wenn 2½ Minuten lang weder du noch Claude etwas getan habt, und wacht auf,
+  wenn du zurück bist oder Claude loslegt
+- 🪟 **Läuft auf Fenstern**: Er landet auf ihren Titelleisten, läuft darauf entlang, fährt mit,
+  wenn du ein Fenster verschiebst, und fällt herunter, wenn es verschwindet. Bei
+  Vollbild-Fenstern ist über der Titelleiste kein Platz, dann bleibt er unten.
+- 🤝 **Denkt bei Claude Code mit**: Solange Claude arbeitet, sitzt er da und denkt mit. Braucht
+  Claude dich, winkt er, und ist Claude fertig, freut er sich
+  ([mehr dazu](#-mitdenken-bei-claude-code))
+- 👆 **Lässt sich anklicken, hochheben und werfen** ([so geht’s](#-bedienung))
+
+<details>
+<summary><b>Alle Posen ansehen</b></summary>
+<br>
+<p align="center">
+  <img src="assets/posen.png" width="720" alt="Alle 16 Posen von Clawd mit Namen: stehen, drei Laufschritte, blinzeln, schaut links, schaut hoch, sitzen, schlafen, landen, hüpfen, fallen, getragen, winken, aufwachen und denkt mit">
+</p>
+</details>
+
+## 📦 Installieren
 
 Du brauchst einen Mac mit Apple-Chip (M1 oder neuer), macOS 13 oder neuer und die
 Xcode Command Line Tools (`xcode-select --install`).
@@ -17,42 +63,39 @@ cd clawd
 ./build.sh --install
 ```
 
-Das baut Clawd, legt ihn in den Programme-Ordner und startet ihn. Soll er bei Claude Code
-mitdenken, schalte das einmal ein (mehr dazu unter *Mitdenken bei Claude Code*):
+Das baut Clawd, legt ihn in den Programme-Ordner und startet ihn.
 
-```bash
-/Applications/Clawd.app/Contents/MacOS/Clawd --claude-hooks an
-```
+> [!TIP]
+> Soll er auch bei Claude Code mitdenken? Dann schalte das einmal ein
+> (mehr dazu unter [Mitdenken bei Claude Code](#-mitdenken-bei-claude-code)):
+>
+> ```bash
+> /Applications/Clawd.app/Contents/MacOS/Clawd --claude-hooks an
+> ```
 
-## Starten
+## 🚀 Starten
 
-Nach dem Installieren liegt Clawd in deinem **Programme**-Ordner.
-Von Hand startest du ihn über Launchpad, Spotlight (*Clawd*) oder im Terminal:
+Nach dem Installieren liegt Clawd in deinem **Programme**-Ordner. Von Hand startest du ihn über
+Launchpad, Spotlight (*Clawd*) oder im Terminal:
 
 ```bash
 open /Applications/Clawd.app
 ```
 
-Er fällt dann oben unter der Menüleiste heraus und landet unten am Bildschirmrand.
-Clawd hat kein Dock-Symbol, sondern ein kleines oranges Symbol oben in der Menüleiste.
+Er fällt oben unter der Menüleiste heraus und landet unten am Bildschirmrand. Ein Dock-Symbol
+hat er nicht, dafür ein kleines oranges Symbol oben in der Menüleiste.
 
-## Was er macht
+**Bei jedem Login starten:** Im Clawd-Menü den Haken bei *Beim Anmelden starten* setzen (oder
+wieder wegnehmen). Abschalten geht auch unter Systemeinstellungen → Allgemein → Anmeldeobjekte.
 
-- läuft herum, bleibt stehen, schaut sich um, setzt sich hin, hüpft und winkt (manchmal mit
-  einem Gruß wie „Moin!“, „Servus!“ oder „Ahoi!“)
-- blinzelt und **schaut deinem Mauszeiger hinterher**, wenn der in der Nähe ist
-- denkt manchmal laut nach, mit dem Claude-Code-Kringel: `✻ Pondering…`, `✻ Wizarding…`
-  oder auf Deutsch `✻ Tüftelt…`
-- schläft ein, wenn 2½ Minuten lang weder du noch Claude etwas getan habt (z z z), und wacht
-  auf, wenn du zurück bist oder Claude loslegt
-- landet auf den **Titelleisten von Fenstern**, läuft darauf entlang, fährt mit, wenn du das
-  Fenster verschiebst, und fällt herunter, wenn es verschwindet (bei Vollbild-Fenstern ist
-  über der Titelleiste kein Platz, dann bleibt er unten)
+## 🧠 Mitdenken bei Claude Code
 
-## Mitdenken bei Claude Code
+Sobald Claude Code arbeitet, im Terminal oder in der Claude-App, setzt Clawd sich hin und denkt
+mit. In seiner Blase dreht sich der Claude-Kringel, daneben steht, was Claude gerade tut.
 
-Sobald Claude Code arbeitet, im Terminal oder in der Claude-App, setzt Clawd sich hin und
-denkt mit. In seiner Blase dreht sich der Claude-Kringel, daneben steht, was Claude gerade tut:
+<p align="center">
+  <img src="assets/claude.png" width="720" alt="Drei Szenen: Clawd denkt mit „✻ Führt Befehl aus…“, winkt mit einem „!“ und „Claude braucht dich!“ und freut sich mit einem Herz über „Fertig!“">
+</p>
 
 | Claude … | Clawd |
 | --- | --- |
@@ -70,21 +113,27 @@ denkt mit. In seiner Blase dreht sich der Claude-Kringel, daneben steht, was Cla
   (*Alle schlafen legen*), schläft er weiter.
 - Abschalten: im Menü **Bei Claude Code mitdenken** (Haken weg). Dann beachtet er Claude nicht.
 
-**Wie er davon erfährt:** `Clawd --claude-hooks an` (siehe *Installieren*) trägt in deine
-Claude-Code-Einstellungen (`~/.claude/settings.json`) ein paar kleine Einträge („Hooks“) ein,
-die Clawd bei jedem Schritt kurz Bescheid geben. Alles andere in der Datei bleibt, wie es ist.
-Davon behält er nur, *was* Claude tut (zum Beispiel „liest“), nie deine Nachrichten,
-Dateien oder Befehle, und gespeichert wird nichts. Läuft Clawd nicht oder ist er gelöscht,
-tun die Einträge nichts und bremsen Claude nicht. Vor der ersten Änderung legt er eine
-Sicherung an: `~/.claude/settings.json.clawd-backup`.
+> [!NOTE]
+> **Wie er davon erfährt:** `Clawd --claude-hooks an` (siehe [Installieren](#-installieren))
+> trägt in deine Claude-Code-Einstellungen (`~/.claude/settings.json`) ein paar kleine Einträge
+> („Hooks“) ein, die Clawd bei jedem Schritt kurz Bescheid geben. Alles andere in der Datei
+> bleibt, wie es ist. Davon behält er nur, *was* Claude tut (zum Beispiel „liest“), nie deine
+> Nachrichten, Dateien oder Befehle, und gespeichert wird nichts. Läuft Clawd nicht oder ist er
+> gelöscht, tun die Einträge nichts und bremsen Claude nicht. Vor der ersten Änderung legt er
+> eine Sicherung an: `~/.claude/settings.json.clawd-backup`.
 
-Gut zu wissen:
+**Gut zu wissen**
+
 - Bei Fragen von Claude winkt er auf jeden Fall. Ob er auch bei Erlaubnis-Abfragen winkt, hängt
   davon ab, ob Claude Code dafür Bescheid gibt; das ließ sich noch nicht live ausprobieren.
 - Brichst du Claude mit Esc ab, bekommt Clawd das nicht mit. Er hört dann nach spätestens 10
   bis 30 Minuten von selbst auf, oder sobald Claude das nächste Mal fertig wird.
 
-## Bedienung
+## 👆 Bedienung
+
+<p align="center">
+  <img src="assets/bedienung.png" width="480" alt="Zwei Szenen: Clawd freut sich mit einem Herz, als er angeklickt wird, und strampelt mit einem „!“, als er hochgehoben wird">
+</p>
 
 | Aktion | Was passiert |
 | --- | --- |
@@ -96,23 +145,23 @@ Gut zu wissen:
 | **Rechtsklick** (oder ctrl-Klick) | Menü direkt an der Figur |
 | **Menüleisten-Symbol** | Gleiches Menü |
 
-Im Menü: **Neuer Clawd** (bis zu einer ganzen Bande), wegschicken, alle schlafen legen
-oder aufwecken, **zu mir rufen** (falls einer verloren geht), *Auf Fenstern laufen*,
-*Gedankenblasen* und *Bei Claude Code mitdenken* an/aus, **Größe** (Klein / Mittel / Groß),
-*Beim Anmelden starten* an/aus und **Clawd beenden**.
-Anzahl, Größe und Schalter merkt er sich bis zum nächsten Start.
+Im Menü findest du:
 
-Ist *Gedankenblasen* aus, behält er alle Sprüche für sich.
+- **Neuer Clawd**, bis zu einer ganzen Bande
+- einen Clawd **wegschicken**, alle **schlafen legen** oder **aufwecken**
+- **Zu mir rufen**, falls einer verloren geht
+- Schalter für *Auf Fenstern laufen*, *Gedankenblasen*, *Bei Claude Code mitdenken* und
+  *Beim Anmelden starten*
+- **Größe**: Klein, Mittel oder Groß
+- **Clawd beenden**
+
+Anzahl, Größe und Schalter merkt er sich bis zum nächsten Start. Ist *Gedankenblasen* aus,
+behält er alle Sprüche für sich.
 
 Clawd klaut nie den Fokus: Du tippst einfach in deiner App weiter, auch wenn du ihn anklickst.
 Nur die Figur selbst fängt Klicks ab, der Rest des Bildschirms bleibt bedienbar.
 
-## Bei jedem Login starten
-
-Im Clawd-Menü den Haken bei **Beim Anmelden starten** setzen (oder wieder wegnehmen).
-Abschalten geht auch unter Systemeinstellungen → Allgemein → Anmeldeobjekte.
-
-## Ganz loswerden
+## 🧹 Ganz loswerden
 
 1. Die Claude-Code-Einträge entfernen (am besten zuerst, solange die App noch da ist):
 
@@ -126,24 +175,24 @@ Abschalten geht auch unter Systemeinstellungen → Allgemein → Anmeldeobjekte.
 3. `Clawd.app` aus dem Programme-Ordner in den Papierkorb ziehen. Die Sicherung
    `~/.claude/settings.json.clawd-backup` kannst du dann auch löschen.
 
-## Selbst bauen oder ändern
+## 🔧 Selbst bauen oder ändern
 
-Alles steckt in einer Datei, `Clawd.swift`. Neu bauen (braucht nur die Xcode Command Line Tools):
+Alles steckt in einer Datei, [`Clawd.swift`](Clawd.swift). Zum Bauen reichen die Xcode Command
+Line Tools.
 
-```bash
-./build.sh
-```
+| Befehl | Was er tut |
+| --- | --- |
+| `./build.sh` | baut `Clawd.app` in diesem Ordner |
+| `./build.sh --install` | baut, ersetzt die App im Programme-Ordner und startet Clawd neu |
+| `Clawd --debug` | schreibt ins Terminal, was er gerade tut |
+| `Clawd --render-sheet posen.png` | zeichnet alle Posen in ein Bild; daraus stammen die Bilder hier |
+| `Clawd --claude-hooks status` | zeigt, ob die Claude-Code-Einträge drin sind (`an` / `aus` schaltet sie) |
+| `Clawd --unittest`<br>`Clawd --selftest` | prüfen, ob noch alles stimmt |
 
-Mit `./build.sh --install` ersetzt das Skript danach auch die App im Programme-Ordner und
-startet Clawd neu.
+`Clawd` steht dabei für `Clawd.app/Contents/MacOS/Clawd`.
 
-Für Neugierige: `Clawd.app/Contents/MacOS/Clawd --debug` schreibt ins Terminal, was er gerade
-tut, und `--render-sheet posen.png` zeichnet alle Posen in ein Bild.
-`--claude-hooks status` zeigt, ob die Claude-Code-Einträge drin sind (`an` / `aus` schaltet sie),
-`--unittest` und `--selftest` prüfen, ob noch alles stimmt.
+## 📄 Lizenz
 
-## Lizenz
-
-Clawd steht unter der MIT-Lizenz (siehe [LICENSE](LICENSE)): Jeder darf den Code frei benutzen,
-verändern und weitergeben, auch in eigenen Projekten, solange der Lizenzhinweis dabei bleibt.
+Clawd steht unter der [MIT-Lizenz](LICENSE): Jeder darf den Code frei benutzen, verändern und
+weitergeben, auch in eigenen Projekten, solange der Lizenzhinweis dabei bleibt.
 „Claude“ und „Claude Code“ sind Marken von Anthropic.
