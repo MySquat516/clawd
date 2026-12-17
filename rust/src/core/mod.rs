@@ -1,2 +1,4 @@
 //! Clawds Kern: alles, was ohne das Betriebssystem auskommt und sich deshalb mit `cargo test`
 //! vollständig prüfen lässt.
+
+pub mod art;

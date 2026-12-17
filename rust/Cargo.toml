@@ -7,6 +7,7 @@ description = "Clawd – ein kleiner Claude-Code-Kumpel, der über den Schreibti
 publish = false
 
 [dependencies]
+png = "0.18.1"
 
 [profile.release]
 lto = true

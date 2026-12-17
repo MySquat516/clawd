@@ -1,13 +1,6 @@
-//! Clawd – ein kleiner Claude-Code-Kumpel, der über den Schreibtisch läuft.
-//!
-//! Etappe 1, der Probebau: Ein Clawd läuft unten am Bildschirm entlang, lässt Klicks neben sich
-//! durch, nimmt nie den Fokus und lässt sich ziehen. Der Kern (`core`) kommt ohne Systemcode aus,
-//! `platform` spricht mit dem Betriebssystem.
+//! Das Programm `clawd`: liest die Kommandozeile und startet, was gewünscht ist.
 
-mod cli;
-mod core;
-mod platform;
-
+use clawd::{cli, platform, render};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -24,7 +17,10 @@ fn main() -> ExitCode {
             println!("clawd {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        cli::Command::RenderPoses(_) => Err("Posen zeichnen kommt im nächsten Schritt.".to_string()),
+        cli::Command::RenderPoses(path) => render::pose_sheet(12)
+            .write_png(&path)
+            .map(|()| println!("Posen gezeichnet: {}", path.display()))
+            .map_err(|e| format!("Konnte {} nicht schreiben: {e}", path.display())),
         cli::Command::Probe { seconds } => platform::run_probe(seconds),
     };
     match result {
