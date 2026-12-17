@@ -141,3 +141,9 @@ Für Neugierige: `Clawd.app/Contents/MacOS/Clawd --debug` schreibt ins Terminal,
 tut, und `--render-sheet posen.png` zeichnet alle Posen in ein Bild.
 `--claude-hooks status` zeigt, ob die Claude-Code-Einträge drin sind (`an` / `aus` schaltet sie),
 `--unittest` und `--selftest` prüfen, ob noch alles stimmt.
+
+## Lizenz
+
+Clawd steht unter der MIT-Lizenz (siehe [LICENSE](LICENSE)): Jeder darf den Code frei benutzen,
+verändern und weitergeben, auch in eigenen Projekten, solange der Lizenzhinweis dabei bleibt.
+„Claude“ und „Claude Code“ sind Marken von Anthropic.
