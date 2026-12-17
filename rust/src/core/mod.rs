@@ -6,3 +6,4 @@ pub mod probe;
 pub mod rng;
 pub mod words;
 pub mod claude;
+pub mod hooks;
