@@ -7,3 +7,6 @@ Clawd.app/
 # Arbeitsnotizen, nicht Teil der App
 .superpowers/
 docs/
+
+# Was cargo baut
+rust/target/
