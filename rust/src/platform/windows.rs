@@ -7,7 +7,7 @@
 //! Koordinaten: Windows zählt wie der Kern y von oben, aber in Pixeln; der Kern rechnet in Punkten.
 
 use super::meter::Meter;
-use super::pace::frame_due_100ns;
+use super::pace::next_frame;
 use crate::core::art::{CANVAS_H, CANVAS_W, Pose};
 use crate::core::probe::{Area, ProbeApp, unit_px};
 use crate::render::Canvas;
@@ -155,13 +155,15 @@ pub fn run_probe(seconds: Option<f64>) -> Result<(), String> {
         .map(|flags| unsafe { CreateWaitableTimerExW(null(), null(), flags, TIMER_ALL_ACCESS) })
         .find(|t| !t.is_null())
         .ok_or("Der Zeitgeber ließ sich nicht anlegen.")?;
-    arm(timer, fps);
+    let clock = Instant::now();
+    let mut target = 0.0;
+    arm(timer, &clock, &mut target, fps);
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     loop {
         let woke = unsafe { MsgWaitForMultipleObjectsEx(1, &timer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
         if woke == WAIT_OBJECT_0 {
             fps = tick(hwnd);
-            arm(timer, fps);
+            arm(timer, &clock, &mut target, fps);
         } else if woke == WAIT_OBJECT_0 + 1 {
             while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
                 if msg.message == WM_QUIT {
@@ -178,9 +180,10 @@ pub fn run_probe(seconds: Option<f64>) -> Result<(), String> {
     }
 }
 
-/// Stellt den Zeitgeber auf das nächste Bild.
-fn arm(timer: HANDLE, fps: f64) {
-    let due = frame_due_100ns(fps);
+/// Stellt den Zeitgeber auf das nächste Bild, gerechnet vom letzten Soll (`target`, Sekunden seit `clock`).
+fn arm(timer: HANDLE, clock: &Instant, target: &mut f64, fps: f64) {
+    let (next, due) = next_frame(*target, clock.elapsed().as_secs_f64(), fps);
+    *target = next;
     unsafe { SetWaitableTimer(timer, &due, 0, None, null(), 0) };
 }
 
