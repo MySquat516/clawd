@@ -12,3 +12,4 @@ pub mod geometry;
 pub mod ledges;
 pub mod bubble;
 pub mod pet;
+pub mod world;

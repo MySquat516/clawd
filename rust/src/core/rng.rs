@@ -10,7 +10,8 @@ impl Rng {
         Self { state: seed }
     }
 
-    fn next_u64(&mut self) -> u64 {
+    /// Eine ganze Zufallszahl, etwa als Samen für einen eigenen Generator.
+    pub fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
