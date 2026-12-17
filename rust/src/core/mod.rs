@@ -8,3 +8,5 @@ pub mod words;
 pub mod claude;
 pub mod hooks;
 pub mod settings;
+pub mod geometry;
+pub mod ledges;
