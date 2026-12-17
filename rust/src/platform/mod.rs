@@ -4,6 +4,7 @@
 //! Messungen; am Ende steht eine Zeile mit Bildern pro Sekunde und Rechenlast.
 
 pub mod meter;
+pub mod pace;
 
 #[cfg(target_os = "macos")]
 mod macos;

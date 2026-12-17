@@ -7,35 +7,41 @@
 //! Koordinaten: Windows zählt wie der Kern y von oben, aber in Pixeln; der Kern rechnet in Punkten.
 
 use super::meter::Meter;
+use super::pace::frame_due_100ns;
 use crate::core::art::{CANVAS_H, CANVAS_W, Pose};
 use crate::core::probe::{Area, ProbeApp, unit_px};
 use crate::render::Canvas;
 use std::cell::RefCell;
 use std::ptr::{null, null_mut};
 use std::time::Instant;
-use windows_sys::Win32::Foundation::{FILETIME, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows_sys::Win32::Foundation::{
+    FILETIME, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WAIT_OBJECT_0, WPARAM,
+};
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
     CreateDIBSection, DIB_RGB_COLORS, GetDC, HDC, RGBQUAD, ReleaseDC, SelectObject,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+use windows_sys::Win32::System::Threading::{
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, GetCurrentProcess, GetProcessTimes, INFINITE,
+    SetWaitableTimer, TIMER_ALL_ACCESS,
+};
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GWL_EXSTYLE, GetCursorPos, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, MSG, PostQuitMessage, RegisterClassExW,
-    SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, ULW_ALPHA,
-    UpdateLayeredWindow, WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_TIMER,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GWL_EXSTYLE, GetCursorPos, GetSystemMetrics,
+    GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx,
+    PM_REMOVE, PeekMessageW, PostQuitMessage, QS_ALLINPUT, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
+    SPI_GETWORKAREA, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WM_DESTROY,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 /// Größe „Mittel“ der Mac-App: 5 Punkte pro Rastereinheit.
 const UNIT: f64 = 5.0;
-const TIMER_ID: usize = 1;
 
 struct Win {
     hwnd: HWND,
@@ -50,7 +56,6 @@ struct Win {
     area_checked: Instant,
     /// Die zuletzt gemalte Pose: neu gemalt wird nur, wenn sie sich ändert.
     drawn: Option<Pose>,
-    fps: f64,
     click_through: bool,
     dib: Dib,
 }
@@ -135,32 +140,54 @@ pub fn run_probe(seconds: Option<f64>) -> Result<(), String> {
             area,
             area_checked: now,
             drawn: None,
-            fps: 0.0,
             click_through: true,
             dib,
         })
     });
-    tick(hwnd);
+    let mut fps = tick(hwnd);
     unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
 
+    // Der einfache SetTimer läuft im 15,625-ms-Raster (21 statt 30 Bilder/s). Deshalb wartet die
+    // Schleife auf einen hochauflösenden Zeitgeber und auf Nachrichten zugleich; ältere Windows-
+    // Versionen ohne hochauflösenden Zeitgeber bekommen einen gewöhnlichen.
+    let timer = [CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, 0]
+        .into_iter()
+        .map(|flags| unsafe { CreateWaitableTimerExW(null(), null(), flags, TIMER_ALL_ACCESS) })
+        .find(|t| !t.is_null())
+        .ok_or("Der Zeitgeber ließ sich nicht anlegen.")?;
+    arm(timer, fps);
     let mut msg: MSG = unsafe { std::mem::zeroed() };
-    while unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } > 0 {
-        unsafe {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+    loop {
+        let woke = unsafe { MsgWaitForMultipleObjectsEx(1, &timer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        if woke == WAIT_OBJECT_0 {
+            fps = tick(hwnd);
+            arm(timer, fps);
+        } else if woke == WAIT_OBJECT_0 + 1 {
+            while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
+                if msg.message == WM_QUIT {
+                    return Ok(());
+                }
+                unsafe {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        } else {
+            return Err("Das Warten auf den nächsten Takt ist fehlgeschlagen.".to_string());
         }
     }
-    Ok(())
+}
+
+/// Stellt den Zeitgeber auf das nächste Bild.
+fn arm(timer: HANDLE, fps: f64) {
+    let due = frame_due_100ns(fps);
+    unsafe { SetWaitableTimer(timer, &due, 0, None, null(), 0) };
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         // Ein Klick auf Clawd darf die App im Vordergrund nicht ablösen.
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
-        WM_TIMER if wparam == TIMER_ID => {
-            tick(hwnd);
-            0
-        }
         WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP => {
             mouse(hwnd, msg);
             0
@@ -177,11 +204,12 @@ fn to_px(v: f64, scale: f64) -> i32 {
     (v * scale).round() as i32
 }
 
-fn tick(hwnd: HWND) {
+/// Ein Bild: bewegt Clawd, malt bei Bedarf neu und gibt zurück, wie viele Bilder pro Sekunde er braucht.
+fn tick(hwnd: HWND) -> f64 {
     STATE.with(|cell| {
-        // Kommt eine Nachricht verschachtelt herein, während der Zustand schon in Arbeit ist: auslassen.
-        let Ok(mut guard) = cell.try_borrow_mut() else { return };
-        let Some(s) = guard.as_mut() else { return };
+        // Ist der Zustand gerade anderweitig in Arbeit, wird dieses Bild ausgelassen.
+        let Ok(mut guard) = cell.try_borrow_mut() else { return 30.0 };
+        let Some(s) = guard.as_mut() else { return 30.0 };
         debug_assert_eq!(s.hwnd, hwnd);
         let now = Instant::now();
         let dt = now.duration_since(s.last).as_secs_f64();
@@ -218,12 +246,8 @@ fn tick(hwnd: HWND) {
             println!("{}", s.meter.report(Instant::now(), cpu_seconds()));
             std::process::exit(0);
         }
-        let fps = s.app.desired_fps();
-        if (fps - s.fps).abs() > 0.5 {
-            unsafe { SetTimer(hwnd, TIMER_ID, (1000.0 / fps) as u32, None) };
-            s.fps = fps;
-        }
-    });
+        s.app.desired_fps()
+    })
 }
 
 /// Gibt Mausereignisse in Clawds Fenster an den Kern weiter (in Bildschirm-Punkten).

@@ -34,6 +34,6 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Release-Build
         run: cargo build --release --locked
-      - name: Probelauf (3 Sekunden)
+      - name: Probelauf (6 Sekunden)
         if: runner.os != 'Linux'
-        run: cargo run --release --locked -- --probe 3
+        run: cargo run --release --locked -- --probe 6
