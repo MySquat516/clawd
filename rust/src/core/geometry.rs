@@ -54,3 +54,42 @@ pub struct Screen {
     pub frame: Rect,
     pub visible: Rect,
 }
+
+/// Wenn das System keinen Bildschirm meldet (wie in der Mac-App: 1440 × 900 mit Menüleiste).
+pub const FALLBACK_SCREEN: Screen =
+    Screen { frame: Rect::new(0.0, 0.0, 1440.0, 900.0), visible: Rect::new(0.0, 25.0, 1440.0, 875.0) };
+
+/// Liegt `p` auf einem der Bildschirme (mit 2 Punkten Spielraum)?
+pub fn is_on_screen(screens: &[Screen], p: Point) -> bool {
+    screens.iter().any(|s| s.frame.grown(2.0).contains(p))
+}
+
+/// Der Bildschirm, auf dem `p` liegt, sonst der nächste (Port von `World.screen(near:)`).
+pub fn screen_near(screens: &[Screen], p: Point) -> Screen {
+    if let Some(s) = screens.iter().find(|s| s.frame.contains(p)) {
+        return *s;
+    }
+    let distance = |s: &Screen| {
+        let dx = (s.frame.x - p.x).max(0.0).max(p.x - s.frame.right());
+        let dy = (s.frame.y - p.y).max(0.0).max(p.y - s.frame.bottom());
+        dx * dx + dy * dy
+    };
+    screens.iter().copied().min_by(|a, b| distance(a).total_cmp(&distance(b))).unwrap_or(FALLBACK_SCREEN)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screen_near_picks_the_containing_or_closest_screen() {
+        let left = Screen { frame: Rect::new(0.0, 0.0, 1000.0, 800.0), visible: Rect::new(0.0, 25.0, 1000.0, 775.0) };
+        let right =
+            Screen { frame: Rect::new(1000.0, 0.0, 800.0, 600.0), visible: Rect::new(1000.0, 0.0, 800.0, 600.0) };
+        assert_eq!(screen_near(&[left, right], Point::new(1200.0, 100.0)), right);
+        assert_eq!(screen_near(&[left, right], Point::new(1200.0, 700.0)), right, "unter dem rechten: der nächste");
+        assert_eq!(screen_near(&[left, right], Point::new(-50.0, 300.0)), left);
+        assert_eq!(screen_near(&[left, right], Point::new(1000.0, 100.0)), right, "auf der gemeinsamen Kante: der, der ihn enthält");
+        assert_eq!(screen_near(&[], Point::new(5.0, 5.0)), FALLBACK_SCREEN);
+    }
+}

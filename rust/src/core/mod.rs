@@ -10,3 +10,5 @@ pub mod hooks;
 pub mod settings;
 pub mod geometry;
 pub mod ledges;
+pub mod bubble;
+pub mod pet;
