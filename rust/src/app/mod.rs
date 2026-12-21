@@ -84,6 +84,15 @@ pub struct PixelRect {
     pub h: u32,
 }
 
+impl PixelRect {
+    /// Liegt die Mitte von `other` in diesem Rechteck (etwa: steht ein Clawd auf diesem Bildschirm)?
+    pub fn holds_center_of(&self, other: &PixelRect) -> bool {
+        let (cx, cy) = (i64::from(other.x) + i64::from(other.w) / 2, i64::from(other.y) + i64::from(other.h) / 2);
+        let (x, y) = (i64::from(self.x), i64::from(self.y));
+        (x..x + i64::from(self.w)).contains(&cx) && (y..y + i64::from(self.h)).contains(&cy)
+    }
+}
+
 /// Das Fenster für Blase und Effekte eines Clawds; `image` nur, wenn es neu gemalt wurde.
 pub struct OverlayFrame {
     pub rect: PixelRect,
@@ -326,6 +335,18 @@ mod tests {
             MenuEntry::Item { title: t, checked, .. } if t == title => *checked,
             _ => None,
         })
+    }
+
+    #[test]
+    fn pixel_rects_know_whose_center_they_hold() {
+        let screen = PixelRect { x: -1920, y: 0, w: 1920, h: 1080 };
+        let inside = PixelRect { x: -1000, y: 900, w: 100, h: 65 };
+        let straddling_left = PixelRect { x: -60, y: 900, w: 100, h: 65 }; // Mitte bei x = −10
+        let straddling_right = PixelRect { x: -40, y: 900, w: 100, h: 65 }; // Mitte bei x = 10
+        assert!(screen.holds_center_of(&inside));
+        assert!(screen.holds_center_of(&straddling_left));
+        assert!(!screen.holds_center_of(&straddling_right));
+        assert!(!screen.holds_center_of(&PixelRect { x: -1000, y: 1060, w: 100, h: 65 }), "Mitte unter dem Rand");
     }
 
     #[test]

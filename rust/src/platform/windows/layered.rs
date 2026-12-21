@@ -90,9 +90,19 @@ impl LayeredWindow {
         self.hwnd
     }
 
-    /// Zeigt das Fenster bei `rect`. Mit `image` (so groß wie `rect`) wird neu gemalt, sonst nur verschoben;
-    /// wechselt die Größe, gibt es einen neuen Bildspeicher und der alte wird freigegeben.
+    /// Zeigt das Fenster bei `rect`, gemalt wie bei `paint`.
     pub fn show(&mut self, rect: PixelRect, image: Option<&Canvas>) {
+        self.paint(rect, image);
+        if !self.shown && self.dib.is_some() {
+            unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
+            self.shown = true;
+        }
+    }
+
+    /// Bringt Bild und Lage auf den Stand, ohne das Fenster zu zeigen oder zu verstecken. Mit `image` (so
+    /// groß wie `rect`) wird neu gemalt, sonst nur verschoben; wechselt die Größe, gibt es einen neuen
+    /// Bildspeicher und der alte wird freigegeben.
+    pub fn paint(&mut self, rect: PixelRect, image: Option<&Canvas>) {
         if let Some(image) = image {
             let (w, h) = (image.width as i32, image.height as i32);
             if self.dib.as_ref().is_none_or(|d| d.width != w || d.height != h) {
@@ -108,10 +118,6 @@ impl LayeredWindow {
             unsafe { SetWindowPos(self.hwnd, null_mut(), rect.x, rect.y, 0, 0, flags) };
         }
         self.rect = rect;
-        if !self.shown && self.dib.is_some() {
-            unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
-            self.shown = true;
-        }
     }
 
     pub fn hide(&mut self) {
@@ -267,6 +273,22 @@ mod tests {
         let smaller = PixelRect { x: 12, y: 14, w: 20, h: 13 };
         w.show(smaller, Some(&Canvas::new(20, 13)));
         assert_eq!(rect_of(&w), smaller);
+    }
+
+    #[test]
+    fn painting_a_hidden_window_keeps_it_hidden() {
+        let mut w = window(true);
+        let rect = PixelRect { x: 140, y: 160, w: 40, h: 30 };
+        w.paint(rect, Some(&Canvas::new(40, 30)));
+        assert_eq!(unsafe { IsWindowVisible(w.hwnd()) }, 0, "gemalt, aber versteckt");
+        assert_eq!(rect_of(&w), rect);
+        w.show(rect, None);
+        assert_ne!(unsafe { IsWindowVisible(w.hwnd()) }, 0, "zeigt das zuletzt gemalte Bild");
+        w.hide();
+        let moved = PixelRect { x: 300, y: 320, w: 40, h: 30 };
+        w.paint(moved, None);
+        assert_eq!(unsafe { IsWindowVisible(w.hwnd()) }, 0, "verschoben, aber weiter versteckt");
+        assert_eq!(rect_of(&w), moved);
     }
 
     #[test]

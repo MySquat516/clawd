@@ -3,16 +3,24 @@
 //! Windows ordnet die Bildschirme in Gerätepixeln an. Der Kern rechnet in Punkten = Pixel geteilt durch
 //! den Maßstab des Hauptbildschirms, für alle Bildschirme gleich: so bleibt der Raum durchgehend.
 
+use crate::app::PixelRect;
 use crate::core::geometry::{Rect, Screen};
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{ERROR_SUCCESS, LPARAM, RECT};
-use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, RECT};
+use windows_sys::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow,
+};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows_sys::Win32::UI::Shell::{
+    QUERY_USER_NOTIFICATION_STATE, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+    SHQueryUserNotificationState,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, MONITORINFOF_PRIMARY, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SystemParametersInfoW,
+    GetForegroundWindow, GetSystemMetrics, MONITORINFOF_PRIMARY, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA,
+    SystemParametersInfoW,
 };
 use windows_sys::core::BOOL;
 
@@ -89,6 +97,34 @@ pub fn dark_mode() -> bool {
     status == ERROR_SUCCESS && value == 0
 }
 
+/// Läuft vorne ein Programm im Vollbild (Video, Spiel, Präsentation), dann der Bildschirm, auf dem es
+/// läuft, in Pixeln. Dort zeigt sich Clawd nicht, wie auf dem Mac, wo Vollbild-Apps einen eigenen Space
+/// haben. Ob es Vollbild ist, entscheidet Windows selbst (wie beim Stummschalten von Mitteilungen).
+pub fn fullscreen_monitor() -> Option<PixelRect> {
+    let mut state = 0;
+    if unsafe { SHQueryUserNotificationState(&mut state) } != 0 {
+        return None;
+    }
+    fullscreen_area(state, unsafe { GetForegroundWindow() })
+}
+
+/// Der Bildschirm von `front`, wenn `state` ein Vollbild meldet; eine Store-App im Fenster zählt nicht.
+fn fullscreen_area(state: QUERY_USER_NOTIFICATION_STATE, front: HWND) -> Option<PixelRect> {
+    if front.is_null() || !matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE) {
+        return None;
+    }
+    let monitor = unsafe { MonitorFromWindow(front, MONITOR_DEFAULTTONULL) };
+    if monitor.is_null() {
+        return None;
+    }
+    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<MONITORINFO>() as u32;
+    (unsafe { GetMonitorInfoW(monitor, &mut info) } != 0).then(|| {
+        let r = info.rcMonitor;
+        PixelRect { x: r.left, y: r.top, w: (r.right - r.left) as u32, h: (r.bottom - r.top) as u32 }
+    })
+}
+
 /// Sekunden seit der letzten Eingabe mit Maus oder Tastatur.
 pub fn idle_seconds() -> f64 {
     let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
@@ -112,6 +148,30 @@ mod tests {
         assert!(primary.frame.w > 0.0 && primary.frame.h > 0.0);
         let (f, v) = (primary.frame, primary.visible);
         assert!(v.x >= f.x && v.y >= f.y && v.right() <= f.right() && v.bottom() <= f.bottom(), "{v:?} in {f:?}");
+    }
+
+    #[test]
+    fn fullscreen_area_is_the_monitor_in_front() {
+        use crate::platform::windows::layered::{LayeredWindow, register_class};
+        use windows_sys::Win32::UI::Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP};
+        use windows_sys::Win32::UI::WindowsAndMessaging::DefWindowProcW;
+        let class = register_class("ClawdTestFullscreen", Some(DefWindowProcW)).unwrap();
+        let mut window = LayeredWindow::new(&class, true).unwrap();
+        window.paint(PixelRect { x: 100, y: 100, w: 40, h: 30 }, Some(&crate::render::Canvas::new(40, 30)));
+        let front = window.hwnd();
+        let primary = PixelRect {
+            x: 0,
+            y: 0,
+            w: unsafe { GetSystemMetrics(SM_CXSCREEN) } as u32,
+            h: unsafe { GetSystemMetrics(SM_CYSCREEN) } as u32,
+        };
+        for state in [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE] {
+            assert_eq!(fullscreen_area(state, front), Some(primary), "Zustand {state}");
+        }
+        assert_eq!(fullscreen_area(QUNS_ACCEPTS_NOTIFICATIONS, front), None);
+        assert_eq!(fullscreen_area(QUNS_APP, front), None, "eine Store-App im Fenster ist kein Vollbild");
+        assert_eq!(fullscreen_area(QUNS_BUSY, null_mut()), None);
+        let _ = fullscreen_monitor(); // in der CI läuft nichts im Vollbild – nur kein Absturz
     }
 
     #[test]

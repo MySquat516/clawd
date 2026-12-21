@@ -16,7 +16,7 @@ use super::meter::Meter;
 use super::pace::next_frame;
 use crate::app::message::{self, Message};
 use crate::app::selftest::SelfTest;
-use crate::app::{App, Outcome, PetFrame, System, log};
+use crate::app::{App, Outcome, PetFrame, PixelRect, System, log};
 use crate::core::claude::ClaudeEvent;
 use crate::core::geometry::Point;
 use crate::core::settings::Settings;
@@ -81,6 +81,8 @@ struct State {
     mouse: Point,
     idle: f64,
     idle_checked: f64,
+    /// Der Bildschirm, auf dem vorne ein Programm im Vollbild läuft: Dort versteckt sich Clawd.
+    fullscreen: Option<PixelRect>,
     meter: Meter,
     seconds: Option<f64>,
     /// Für `--debug`: Fensterabfragen, ihre Dauer und wann das Protokoll sie wieder nennt.
@@ -177,6 +179,7 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
             mouse: cursor(scale).unwrap_or_default(),
             idle: 0.0,
             idle_checked: f64::NEG_INFINITY,
+            fullscreen: None,
             meter: Meter::new(clock),
             seconds: opts.seconds,
             scans: (0, 0.0, 0.0),
@@ -271,16 +274,17 @@ impl State {
         self.last = real;
         self.meter.frame(instant, cpu_seconds);
         let now = real + self.selftest.as_ref().map_or(0.0, SelfTest::clock_offset);
-        let idle = match &self.selftest {
-            Some(test) => test.idle(), // der Selbsttest darf nicht von der Kaffeepause abhängen
-            None => {
-                if real - self.idle_checked >= 1.0 {
-                    self.idle = screens::idle_seconds();
-                    self.idle_checked = real;
-                }
-                self.idle
+        if real - self.idle_checked >= 1.0 {
+            self.idle = screens::idle_seconds();
+            self.idle_checked = real;
+            let fullscreen = screens::fullscreen_monitor();
+            if fullscreen != self.fullscreen {
+                log::line(&format!("Vollbild vorne: {fullscreen:?}"));
+                self.fullscreen = fullscreen;
             }
-        };
+        }
+        // Der Selbsttest darf nicht von der Kaffeepause abhängen.
+        let idle = self.selftest.as_ref().map_or(self.idle, SelfTest::idle);
         if SCREENS_CHANGED.take() || real - self.screens_checked >= SCREEN_CHECK {
             self.screens_checked = real;
             self.check_screens(now);
@@ -381,6 +385,16 @@ impl State {
                 },
             };
             let pet = &mut self.pets[index];
+            if self.fullscreen.is_some_and(|screen| screen.holds_center_of(&f.body)) {
+                // Versteckt, aber auf dem Stand: Nach dem Vollbild zeigt er gleich das richtige Bild.
+                pet.body.paint(f.body, f.body_image.as_ref());
+                pet.body.hide();
+                if let Some(overlay) = &f.overlay {
+                    pet.bubble.paint(overlay.rect, overlay.image.as_ref());
+                }
+                pet.bubble.hide();
+                continue;
+            }
             pet.body.show(f.body, f.body_image.as_ref());
             pet.body.set_click_through(!f.catching);
             match &f.overlay {
