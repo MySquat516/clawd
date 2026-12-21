@@ -57,9 +57,10 @@ pub fn unix_command(exe: &str) -> Result<HookCommand, String> {
     )))
 }
 
-/// Der Befehl für Windows, in der Exec-Form über cmd.exe: `if exist` hält ihn still, wenn Clawd fehlt.
-/// Eine Shell-Form liefe ohne Git Bash in PowerShell, und dort kann ein scheiternder PreToolUse-Hook
-/// Claude blockieren. Zeichen, die cmd umdeuten würde, machen den Pfad unbrauchbar und werden abgelehnt.
+/// Der Befehl für Windows, in der Exec-Form über cmd.exe: `if exist` hält ihn still, wenn Clawd fehlt, und
+/// `more` liest dann Claudes Eingabe, damit Claude Code nie in eine geschlossene Leitung schreibt (wie `cat`
+/// am Mac). Eine Shell-Form liefe ohne Git Bash in PowerShell, und dort kann ein scheiternder
+/// PreToolUse-Hook Claude blockieren. Zeichen, die cmd umdeuten würde, werden abgelehnt.
 pub fn windows_command(exe: &str, cmd: &str) -> Result<HookCommand, String> {
     if let Some(bad) = exe.chars().find(|c| "%^&|<>()\"!".contains(*c)) {
         return Err(format!(
@@ -67,7 +68,7 @@ pub fn windows_command(exe: &str, cmd: &str) -> Result<HookCommand, String> {
              Leg Clawd.exe bitte in einen Ordner ohne Sonderzeichen."
         ));
     }
-    let args = ["/d", "/c", "if", "exist", exe, "(", exe, "--hook", MARKER, ")"];
+    let args = ["/d", "/c", "if", "exist", exe, "(", exe, "--hook", MARKER, ")", "else", "(", "more", ">nul", ")"];
     Ok(HookCommand::Exec { program: cmd.to_string(), args: args.map(str::to_string).to_vec() })
 }
 
@@ -368,7 +369,9 @@ mod tests {
     fn windows_entry_runs_clawd_through_cmd() {
         let entry = windows();
         assert_eq!(entry["command"], CMD);
-        assert_eq!(entry["args"], json!(["/d", "/c", "if", "exist", WIN_EXE, "(", WIN_EXE, "--hook", MARKER, ")"]));
+        let run = ["(", WIN_EXE, "--hook", MARKER, ")"];
+        let args = [&["/d", "/c", "if", "exist", WIN_EXE][..], &run, &["else", "(", "more", ">nul", ")"]].concat();
+        assert_eq!(entry["args"], json!(args), "fehlt Clawd.exe, liest `more` Claudes Eingabe (wie `cat` am Mac)");
         assert_eq!(entry["timeout"], 5);
         assert!(entry.get("shell").is_none(), "keine Shell: weder Git Bash noch PowerShell");
         assert!(is_ours(&entry), "die Markierung steht in den Argumenten");
