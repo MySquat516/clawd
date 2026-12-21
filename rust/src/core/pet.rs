@@ -10,7 +10,8 @@ use super::bubble::{Bubble, Effect, EffectKind};
 use super::geometry::{Point, Rect, Screen, is_on_screen, screen_near};
 use super::ledges::Ledges;
 use super::rng::Rng;
-use super::words;
+use super::{trace, words};
+use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mood {
@@ -29,11 +30,42 @@ pub enum Mood {
     Ponder,
 }
 
+impl Mood {
+    /// Der Name im Protokoll, wie in der Mac-App.
+    pub fn name(self) -> &'static str {
+        match self {
+            Mood::Idle => "idle",
+            Mood::Walk => "walk",
+            Mood::Look => "look",
+            Mood::Sit => "sit",
+            Mood::Sleep => "sleep",
+            Mood::Think => "think",
+            Mood::Wave => "wave",
+            Mood::Hop => "hop",
+            Mood::Fall => "fall",
+            Mood::Land => "land",
+            Mood::Wake => "wake",
+            Mood::Ponder => "ponder",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ground {
     Air,
     Floor,
     Window(u64),
+}
+
+/// Wie die Mac-App im Protokoll: `air`, `floor`, `window(123)`.
+impl fmt::Display for Ground {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Ground::Air => f.write_str("air"),
+            Ground::Floor => f.write_str("floor"),
+            Ground::Window(id) => write!(f, "window({id})"),
+        }
+    }
 }
 
 /// Was Clawd in jedem Bild von der Welt wissen muss.
@@ -246,6 +278,8 @@ impl Pet {
         if hard {
             self.say(words::LANDED, s.now, s.bubbles);
         }
+        let (id, x, y) = (self.id, self.pos.x as i64, self.pos.y as i64);
+        trace::note(|| format!("pet {id}: landed on {ground} at {x},{y} (impact {})", impact as i64));
     }
 
     /// Hält ihn auf dem, worauf er steht; fährt mit, wenn ein Fenster wandert, fällt, wenn es weg ist.
@@ -381,6 +415,10 @@ impl Pet {
     }
 
     fn set(&mut self, mood: Mood, now: f64, duration: f64) {
+        if mood != self.mood {
+            let (id, from) = (self.id, self.mood);
+            trace::note(|| format!("pet {id}: {} → {}", from.name(), mood.name()));
+        }
         self.mood = mood;
         self.mood_until = now + duration;
         if self.bubble.as_ref().is_some_and(|b| b.spinner) && mood != Mood::Think && mood != Mood::Ponder {
@@ -597,6 +635,8 @@ impl Pet {
             self.set(Mood::Fall, now, f64::INFINITY);
             self.add_effect(EffectKind::Bang, now);
             self.say(words::LIFTED, now, bubbles);
+            let id = self.id;
+            trace::note(|| format!("pet {id}: picked up"));
         }
         self.pos = Point::new(p.x - self.grab.x, p.y - self.grab.y);
         self.record(now, p);
@@ -612,12 +652,16 @@ impl Pet {
                 self.say(words::THROWN, now, bubbles);
             }
             self.news.rescan = true;
+            let (id, v) = (self.id, self.vel);
+            trace::note(|| format!("pet {id}: let go with velocity {},{}", v.x as i64, v.y as i64));
         } else if was_pressed {
             self.clicked(now, bubbles);
         }
     }
 
     fn clicked(&mut self, now: f64, bubbles: bool) {
+        let id = self.id;
+        trace::note(|| format!("pet {id}: clicked"));
         if self.is_asleep() {
             self.wake(now, bubbles);
             return;
@@ -984,6 +1028,33 @@ mod tests {
         let at = body(p);
         p.press(env.now, at);
         p.release(env.now + 0.05, env.bubbles);
+    }
+
+    #[test]
+    fn events_are_traced_like_the_mac_app() {
+        let mut env = Env::new();
+        crate::core::trace::listen();
+        let mut p = settled(&mut env);
+        let lines = crate::core::trace::take();
+        assert!(lines.contains(&"pet 1: fall → land".to_string()), "{lines:?}");
+        let landed = lines.iter().find(|l| l.starts_with("pet 1: landed on floor at 700,900 (impact "));
+        assert!(landed.is_some(), "{lines:?}");
+
+        let at = body(&p);
+        p.press(env.now, at);
+        p.release(env.now + 0.05, env.bubbles);
+        assert!(crate::core::trace::take().contains(&"pet 1: clicked".to_string()));
+
+        env.run(&mut p, 2.0);
+        crate::core::trace::take();
+        let at = body(&p);
+        p.press(env.now, at);
+        p.drag(env.now + 0.05, Point::new(at.x + 30.0, at.y - 60.0), env.bubbles);
+        p.release(env.now + 0.1, env.bubbles);
+        let lines = crate::core::trace::take();
+        assert!(lines.contains(&"pet 1: picked up".to_string()), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("pet 1: let go with velocity ")), "{lines:?}");
+        crate::core::trace::stop();
     }
 
     #[test]

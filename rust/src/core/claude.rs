@@ -30,7 +30,8 @@ impl EventKind {
     ];
 
     /// Der Name auf dem Weg zum laufenden Clawd (wie `Kind.rawValue` in der Swift-App).
-    fn name(self) -> &'static str {
+    /// Der Name in Pipe-Zeilen und im Protokoll, wie in der Mac-App.
+    pub fn name(self) -> &'static str {
         match self {
             EventKind::Prompt => "prompt",
             EventKind::ToolStart => "toolStart",

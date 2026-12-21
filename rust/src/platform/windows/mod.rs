@@ -83,6 +83,8 @@ struct State {
     idle_checked: f64,
     meter: Meter,
     seconds: Option<f64>,
+    /// Für `--debug`: Fensterabfragen, ihre Dauer und wann das Protokoll sie wieder nennt.
+    scans: (u32, f64, f64),
 }
 
 enum Tick {
@@ -177,6 +179,7 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
             idle_checked: f64::NEG_INFINITY,
             meter: Meter::new(clock),
             seconds: opts.seconds,
+            scans: (0, 0.0, 0.0),
         })
     });
     let result = pump(timer, clock);
@@ -287,7 +290,9 @@ impl State {
         }
         self.drain_pipe(now);
         if self.app.scan_due(now) {
+            let started = Instant::now();
             self.app.set_windows(&scan::visible_windows(self.scale), now);
+            self.trace_scan(started.elapsed().as_secs_f64(), now);
         }
         let frame = self.app.frame(now, dt, self.mouse, idle);
         self.show(frame.pets);
@@ -305,6 +310,17 @@ impl State {
             return Tick::End(Ok(()));
         }
         Tick::Go(frame.fps)
+    }
+
+    /// Wie die Mac-App: alle 10 s Zahl und mittlere Dauer der Fensterabfragen ins Protokoll.
+    fn trace_scan(&mut self, took: f64, now: f64) {
+        let (count, total, next) = &mut self.scans;
+        *count += 1;
+        *total += took;
+        if log::enabled() && now >= *next {
+            log::line(&format!("window scans: {count}, avg {:.2} ms", *total / f64::from(*count) * 1000.0));
+            *next = now + 10.0;
+        }
     }
 
     /// Neue Bildschirme, neuer Maßstab oder neues Design: an die App weitergeben.

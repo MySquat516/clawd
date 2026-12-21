@@ -10,7 +10,7 @@ use super::ledges::{Ledges, WindowInfo};
 use super::pet::{Pet, Senses};
 use super::rng::Rng;
 use super::settings::{MAX_PETS, SIZES, Settings};
-use super::words;
+use super::{trace, words};
 
 /// Was ein Menüpunkt auslöst.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +54,8 @@ pub struct World {
     next_pet_id: usize,
     screens: Vec<Screen>,
     ledges: Ledges,
+    /// Wie viele Kanten das Protokoll zuletzt nannte; es meldet nur Änderungen.
+    traced_ledges: Option<usize>,
     stale: bool,
     last_scan: f64,
     ground_moved_at: f64,
@@ -84,6 +86,7 @@ impl World {
             next_pet_id: 1,
             screens,
             ledges: Ledges::default(),
+            traced_ledges: None,
             stale: true,
             last_scan: f64::NEG_INFINITY,
             ground_moved_at: f64::NEG_INFINITY,
@@ -161,6 +164,11 @@ impl World {
         if self.claude.activity() == Some(&Phase::Thinking) && before != Some(Phase::Thinking) {
             self.thinking_verb = format!("{}…", self.rng.pick(words::VERBS)); // ein frisches Wort pro Denkphase
         }
+        let (working, needs_you) = (self.claude.is_working(), self.claude.needs_you());
+        trace::note(|| {
+            let tool = event.tool.as_deref().map(|t| format!(" {t}")).unwrap_or_default();
+            format!("claude: {}{tool} → working {working}, needs you {needs_you}", event.kind.name())
+        });
         if finished && follow {
             let (working, needs_you) = (self.claude.is_working(), self.claude.needs_you());
             for pet in &mut self.pets {
@@ -206,6 +214,16 @@ impl World {
         self.stale = false;
         self.last_scan = now;
         self.ledges = Ledges::scan(windows, &self.screens, 12.0 * self.settings.unit);
+        let count = self.ledges.all().len();
+        if self.traced_ledges != Some(count) {
+            self.traced_ledges = Some(count);
+            let all = self.ledges.all();
+            trace::note(|| {
+                let parts: Vec<String> =
+                    all.iter().map(|l| format!("{}–{}@{}", l.min_x as i64, l.max_x as i64, l.y as i64)).collect();
+                format!("ledges: {count} [{}]", parts.join(", "))
+            });
+        }
     }
 
     /// Die Bildschirme, der Hauptbildschirm zuerst. Wer danach im Leeren steht, fällt neu herein.
@@ -488,6 +506,29 @@ mod tests {
             MenuEntry::Item { checked, .. } => *checked,
             _ => None,
         }
+    }
+
+    #[test]
+    fn claude_events_and_ledges_are_traced_like_the_mac_app() {
+        let mut r = Run::new(1);
+        crate::core::trace::listen();
+        r.claude(EventKind::Prompt, None);
+        r.claude(EventKind::ToolStart, Some("Read"));
+        let rect = Rect::new(100.0, 500.0, 600.0, 300.0);
+        let window = WindowInfo { id: 9, rect, layer: 0, alpha: 1.0, own: false };
+        r.world.set_windows(&[window], r.now);
+        r.world.set_windows(&[window], r.now + 0.5);
+        r.world.set_windows(&[], r.now + 1.0);
+        assert_eq!(
+            crate::core::trace::take(),
+            [
+                "claude: prompt → working true, needs you false",
+                "claude: toolStart Read → working true, needs you false",
+                "ledges: 1 [100–700@500]",
+                "ledges: 0 []",
+            ]
+        );
+        crate::core::trace::stop();
     }
 
     // ---- Die Schritte aus runSelfTest der Mac-App ----

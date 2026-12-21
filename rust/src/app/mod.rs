@@ -13,6 +13,7 @@ mod view;
 use crate::core::geometry::{Point, Screen};
 use crate::core::ledges::WindowInfo;
 use crate::core::settings::Settings;
+use crate::core::trace;
 use crate::core::world::{MenuAction, MenuEntry, World};
 use crate::render::Canvas;
 use message::Message;
@@ -170,6 +171,9 @@ impl App {
             pets.push(view.update(pet, now, mouse, &look, &mut self.stats));
             self.views.push(view);
         }
+        for line in trace::take() {
+            log::line(&line);
+        }
         Frame { fps, pets }
     }
 
@@ -322,6 +326,17 @@ mod tests {
             MenuEntry::Item { title: t, checked, .. } if t == title => *checked,
             _ => None,
         })
+    }
+
+    #[test]
+    fn frames_hand_the_trace_to_the_log() {
+        let mut run = Run::new(1, false);
+        run.frames(3.0);
+        crate::core::trace::listen();
+        run.prompt();
+        run.frame();
+        assert!(crate::core::trace::take().is_empty(), "das Bild hat die Zeilen abgeholt");
+        crate::core::trace::stop();
     }
 
     #[test]

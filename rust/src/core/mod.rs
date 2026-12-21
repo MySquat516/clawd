@@ -10,6 +10,7 @@ pub mod hooks;
 pub mod settings;
 pub mod geometry;
 pub mod ledges;
+pub mod trace;
 pub mod bubble;
 pub mod pet;
 pub mod world;

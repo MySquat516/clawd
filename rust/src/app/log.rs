@@ -8,10 +8,12 @@ use std::time::Instant;
 static ON: AtomicBool = AtomicBool::new(false);
 static START: OnceLock<Instant> = OnceLock::new();
 
-/// Schaltet das Protokoll ein (mit `--debug`); die Uhr läuft ab hier.
+/// Schaltet das Protokoll ein (mit `--debug`); die Uhr läuft ab hier. Ab jetzt sammelt auch der Kern
+/// (auf diesem Faden) Ereignisse wie Klicks, Landungen und Claude-Meldungen, die `App::frame` hier abliefert.
 pub fn enable() {
     START.get_or_init(Instant::now);
     ON.store(true, Ordering::Relaxed);
+    crate::core::trace::listen();
 }
 
 pub fn enabled() -> bool {
