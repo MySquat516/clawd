@@ -37,6 +37,11 @@ jobs:
       - name: Probelauf (6 Sekunden)
         if: runner.os != 'Linux'
         run: cargo run --release --locked -- --probe 6
+      # Über cargo, weil PowerShell auf Fensterprogramme nicht wartet.
+      - name: Selbsttest mit echten Fenstern
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: cargo run --release --locked -- --selftest --debug
 
   sheet:
     # Zeichnet den Posenbogen mit der Mac-App und mit der Rust-Version, zum Vergleich nebeneinander.
