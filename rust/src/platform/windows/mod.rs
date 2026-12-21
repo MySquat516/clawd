@@ -3,7 +3,9 @@
 //! hochauflösender Zeitgeber, die Maus kommt über die Fenster der Figuren.
 //! Koordinaten: Windows zählt wie der Kern y von oben, aber in Pixeln; der Kern rechnet in Punkten.
 
+mod autostart;
 mod layered;
+mod pipe;
 mod scan;
 mod screens;
 mod system;
@@ -12,8 +14,10 @@ mod tray;
 use super::RunOptions;
 use super::meter::Meter;
 use super::pace::next_frame;
+use crate::app::message::{self, Message};
 use crate::app::selftest::SelfTest;
 use crate::app::{App, Outcome, PetFrame, System, log};
+use crate::core::claude::ClaudeEvent;
 use crate::core::geometry::Point;
 use crate::core::settings::Settings;
 use crate::render;
@@ -22,12 +26,16 @@ use tray::Tray;
 use std::cell::{Cell, RefCell};
 use std::ptr::{null, null_mut};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use windows_sys::Win32::Foundation::{FILETIME, HANDLE, HWND, LPARAM, LRESULT, POINT, WAIT_OBJECT_0, WPARAM};
+use windows_sys::Win32::Foundation::{
+    FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, POINT, WAIT_OBJECT_0, WPARAM,
+};
+use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Power::{
     POWERBROADCAST_SETTING, RegisterPowerSettingNotification, UnregisterPowerSettingNotification,
 };
 use windows_sys::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
+use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
 use windows_sys::core::GUID;
 use windows_sys::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, GetCurrentProcess, GetProcessTimes, INFINITE,
@@ -61,6 +69,8 @@ struct State {
     class: Vec<u16>,
     pets: Vec<PetWindows>,
     tray: Option<Tray>,
+    /// Zeilen von `--hook` und von einem zweiten Start; fehlt im Selbsttest.
+    pipe: Option<pipe::Server>,
     scale: f64,
     dark: bool,
     /// Wann Bildschirme und Design zuletzt nachgesehen wurden (Sekunden seit `clock`).
@@ -104,19 +114,38 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
         log::enable();
     }
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let control = create_control()?;
+    CONTROL.set(control);
+    let pipe = if opts.selftest {
+        None
+    } else {
+        match pipe::Server::start(&pipe_name(), control) {
+            Ok(server) => Some(server),
+            Err(pipe::StartError::Busy) => {
+                // Clawd läuft schon: Es soll alle Clawds zum Mauszeiger rufen, dieser Start endet hier.
+                log::line("Clawd läuft schon, ich rufe alle zum Mauszeiger.");
+                pipe::send(&pipe_name(), &Message::Call.line());
+                unsafe { DestroyWindow(control) };
+                return Ok(());
+            }
+            Err(pipe::StartError::Failed(e)) => {
+                log::line(&e);
+                None
+            }
+        }
+    };
     let (screens, scale) = screens::screens();
     log::line(&format!("clawd: {} Bildschirm(e), Maßstab {scale}, {:?}", screens.len(), screens));
     let (settings, mut sys): (Settings, Box<dyn System>) = if opts.selftest {
         (Settings::default(), Box::new(SelfTest::system()))
     } else {
-        let sys = system::WinSystem::new();
+        let mut sys = system::WinSystem::new();
+        sys.refresh_autostart();
         (sys.load_settings(), Box::new(sys))
     };
     let dark = screens::dark_mode();
     let app = App::new(settings, screens, scale, dark, seed(), sys.as_mut());
     let class = register_class("ClawdPet", Some(pet_proc))?;
-    let control = create_control()?;
-    CONTROL.set(control);
     TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) });
     let tray = tray::icon(&render::icon::tray(tray_px(scale))).map(|icon| Tray::add(control, icon));
     let display = unsafe {
@@ -137,6 +166,7 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
             class,
             pets: Vec::new(),
             tray,
+            pipe,
             scale,
             dark,
             screens_checked: 0.0,
@@ -255,6 +285,7 @@ impl State {
         if let Some(mouse) = cursor(self.scale) {
             self.mouse = mouse;
         }
+        self.drain_pipe(now);
         if self.app.scan_due(now) {
             self.app.set_windows(&scan::visible_windows(self.scale), now);
         }
@@ -294,6 +325,20 @@ impl State {
         if dark != self.dark {
             self.dark = dark;
             self.app.set_dark(dark);
+        }
+    }
+
+    /// Was über die Pipe kam: Claudes Schritte und „call“ von einem zweiten Start.
+    fn drain_pipe(&mut self, now: f64) {
+        let Some(pipe) = &self.pipe else { return };
+        for line in pipe.drain() {
+            match Message::parse(&line) {
+                Some(msg) => {
+                    log::line(&format!("Nachricht: {line}"));
+                    self.app.message(msg, now);
+                }
+                None => log::line("Nachricht ohne Sinn, übergangen"),
+            }
         }
     }
 
@@ -460,6 +505,13 @@ unsafe extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             open_menu(hwnd, Some(wparam));
             0
         }
+        pipe::WM_PIPE => {
+            with_state(|s| {
+                let now = s.now();
+                s.drain_pipe(now);
+            });
+            0
+        }
         WM_TIMER if wparam == MENU_TIMER => {
             tick();
             0
@@ -506,6 +558,55 @@ fn open_menu(control: HWND, for_pet: Option<usize>) {
         }
     }
     unsafe { KillTimer(control, MENU_TIMER) };
+}
+
+/// `--claude-hooks`: ein- oder austragen (`Some`) oder nur nachsehen; gibt die Zeile wie die Mac-App zurück.
+pub fn claude_hooks(change: Option<bool>) -> Result<String, String> {
+    let mut sys = system::WinSystem::new();
+    if let Some(on) = change {
+        sys.set_hooks(on)?;
+    }
+    let events = sys.hook_events();
+    Ok(if events.is_empty() {
+        "Claude-Code-Hooks: aus".to_string()
+    } else {
+        format!("Claude-Code-Hooks: an ({} Ereignisse: {})", events.len(), events.join(", "))
+    })
+}
+
+/// `--hook`: Claude Codes Eingabe als eine Zeile an das laufende Clawd. Still, auch wenn keins läuft.
+pub fn forward_hook(input: &str) {
+    let Ok(json) = serde_json::from_str(input) else { return };
+    if let Some(event) = ClaudeEvent::from_hook_json(&json) {
+        pipe::send(&pipe_name(), &Message::Claude(event).line());
+    }
+}
+
+/// Aus einer Konsole gestartet: Ausgaben dorthin (ein Fensterprogramm hat sonst keine). Umgeleitete
+/// Ausgaben bleiben, wie sie sind.
+pub fn attach_console() {
+    let out = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    if out.is_null() || out == INVALID_HANDLE_VALUE {
+        unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    }
+}
+
+/// Eine Meldung für Menschen, wenn keine Konsole zuhört (etwa beim Start aus dem Explorer).
+pub fn alert(text: &str) {
+    let (text, title) = (wide(text), wide("Clawd"));
+    unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND) };
+}
+
+/// Die Pipe dieses Benutzers.
+fn pipe_name() -> String {
+    let mut buf = [0u16; 257];
+    let mut len = buf.len() as u32;
+    let user = if unsafe { GetUserNameW(buf.as_mut_ptr(), &mut len) } != 0 {
+        String::from_utf16_lossy(&buf[..(len as usize).saturating_sub(1)]) // ohne die abschließende Null
+    } else {
+        std::env::var("USERNAME").unwrap_or_default()
+    };
+    message::pipe_name(&user)
 }
 
 /// Kantenlänge des Tray-Symbols in Pixeln beim Maßstab des Hauptbildschirms.

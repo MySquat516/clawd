@@ -24,7 +24,7 @@ pub struct RunOptions {
 }
 
 #[cfg(windows)]
-pub use windows::run;
+pub use windows::{alert, attach_console, claude_hooks, forward_hook, run};
 
 #[cfg(target_os = "macos")]
 pub fn run(opts: RunOptions) -> Result<(), String> {
@@ -37,4 +37,23 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
 #[cfg(not(any(target_os = "macos", windows)))]
 pub fn run(_opts: RunOptions) -> Result<(), String> {
     Err("Der Probebau läuft auf diesem System noch nicht.".to_string())
+}
+
+/// `--claude-hooks` gibt es bisher nur unter Windows: Auf dem Mac darf die Rust-Version die echten
+/// Einstellungen noch nicht ändern, Linux kommt später.
+#[cfg(not(windows))]
+pub fn claude_hooks(_change: Option<bool>) -> Result<String, String> {
+    Err("--claude-hooks kommt auf diesem System später.".to_string())
+}
+
+/// `--hook`: bisher nur unter Windows; sonst still nichts.
+#[cfg(not(windows))]
+pub fn forward_hook(_input: &str) {}
+
+#[cfg(not(windows))]
+pub fn attach_console() {}
+
+#[cfg(not(windows))]
+pub fn alert(text: &str) {
+    eprintln!("{text}");
 }

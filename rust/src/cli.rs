@@ -6,30 +6,54 @@ use std::path::PathBuf;
 pub enum Command {
     /// Von Claude Code aufgerufen: einen Schritt an das laufende Clawd weitergeben, still und mit Code 0.
     Hook,
-    /// Der Probebau: ein Clawd läuft unten am Bildschirm, auf Wunsch nur `seconds` lang.
-    Probe { seconds: Option<f64> },
+    /// Clawd starten. `seconds` beendet ihn nach so vielen Sekunden mit einer Messzeile (`--probe`),
+    /// `selftest` führt jeden Menüpunkt einmal aus, `debug` schreibt ein Protokoll.
+    Start { seconds: Option<f64>, selftest: bool, debug: bool },
+    /// Clawds Einträge in Claude Codes Einstellungen ein- oder austragen oder nur nachsehen.
+    ClaudeHooks(HookMode),
     /// Den Posenbogen wie bei der Mac-App (alle Posen und Szenen mit Blasen) in ein PNG zeichnen.
     RenderSheet(PathBuf),
     Version,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HookMode {
+    On,
+    Off,
+    Status,
+}
+
 pub fn parse(args: &[String]) -> Result<Command, String> {
-    match args {
-        // Die Exec-Form unter Windows hängt die Markierung als weiteres Argument an.
-        [flag, ..] if flag == "--hook" => Ok(Command::Hook),
-        [] => Ok(Command::Probe { seconds: None }),
-        [flag, value] if flag == "--probe" => match value.parse::<f64>() {
-            Ok(seconds) if seconds.is_finite() && seconds > 0.0 => Ok(Command::Probe { seconds: Some(seconds) }),
+    // Die Exec-Form unter Windows hängt die Markierung als weiteres Argument an.
+    if args.first().is_some_and(|a| a == "--hook") {
+        return Ok(Command::Hook);
+    }
+    let debug = args.iter().any(|a| a == "--debug");
+    let rest: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--debug").collect();
+    let start = |seconds, selftest| Ok(Command::Start { seconds, selftest, debug });
+    match rest.as_slice() {
+        [] => start(None, false),
+        ["--selftest"] => start(None, true),
+        ["--probe", value] => match value.parse::<f64>() {
+            Ok(seconds) if seconds.is_finite() && seconds > 0.0 => start(Some(seconds), false),
             _ => Err(format!("--probe braucht eine positive Zahl von Sekunden, nicht „{value}“.")),
         },
-        [flag] if flag == "--probe" => Err("--probe braucht eine Zahl von Sekunden, zum Beispiel: --probe 20".to_string()),
-        [flag, path] if flag == "--render-sheet" => Ok(Command::RenderSheet(PathBuf::from(path))),
-        [flag] if flag == "--render-sheet" => {
+        ["--claude-hooks", mode] => match *mode {
+            "an" | "on" => Ok(Command::ClaudeHooks(HookMode::On)),
+            "aus" | "off" => Ok(Command::ClaudeHooks(HookMode::Off)),
+            "status" => Ok(Command::ClaudeHooks(HookMode::Status)),
+            _ => Err(format!("--claude-hooks kennt an, aus oder status, nicht „{mode}“.")),
+        },
+        ["--claude-hooks"] => Err("--claude-hooks braucht an, aus oder status, zum Beispiel: --claude-hooks an".into()),
+        ["--probe"] => Err("--probe braucht eine Zahl von Sekunden, zum Beispiel: --probe 20".to_string()),
+        ["--render-sheet", path] => Ok(Command::RenderSheet(PathBuf::from(path))),
+        ["--render-sheet"] => {
             Err("--render-sheet braucht einen Dateinamen, zum Beispiel: --render-sheet posen.png".to_string())
         }
-        [flag] if flag == "--version" => Ok(Command::Version),
+        ["--version"] => Ok(Command::Version),
         _ => Err(format!(
-            "Unbekannter Aufruf: {}\nMöglich sind: --probe <Sekunden>, --render-sheet <Datei.png>, --version",
+            "Unbekannter Aufruf: {}\nMöglich sind: --selftest, --debug, --probe <Sekunden>, \
+             --claude-hooks an|aus|status, --render-sheet <Datei.png>, --version",
             args.join(" ")
         )),
     }
@@ -43,14 +67,43 @@ mod tests {
         a.iter().map(|s| s.to_string()).collect()
     }
 
+    fn start(seconds: Option<f64>, selftest: bool, debug: bool) -> Result<Command, String> {
+        Ok(Command::Start { seconds, selftest, debug })
+    }
+
     #[test]
-    fn no_args_means_endless_probe() {
-        assert_eq!(parse(&[]), Ok(Command::Probe { seconds: None }));
+    fn no_args_starts_clawd() {
+        assert_eq!(parse(&[]), start(None, false, false));
     }
 
     #[test]
     fn probe_with_seconds() {
-        assert_eq!(parse(&args(&["--probe", "2.5"])), Ok(Command::Probe { seconds: Some(2.5) }));
+        assert_eq!(parse(&args(&["--probe", "2.5"])), start(Some(2.5), false, false));
+    }
+
+    #[test]
+    fn claude_hooks_modes() {
+        let modes = [
+            ("an", HookMode::On),
+            ("on", HookMode::On),
+            ("aus", HookMode::Off),
+            ("off", HookMode::Off),
+            ("status", HookMode::Status),
+        ];
+        for (arg, mode) in modes {
+            assert_eq!(parse(&args(&["--claude-hooks", arg])), Ok(Command::ClaudeHooks(mode)), "{arg}");
+        }
+        assert!(parse(&args(&["--claude-hooks"])).unwrap_err().contains("an, aus oder status"));
+        assert!(parse(&args(&["--claude-hooks", "vielleicht"])).unwrap_err().contains("vielleicht"));
+    }
+
+    #[test]
+    fn selftest_and_debug() {
+        assert_eq!(parse(&args(&["--selftest"])), start(None, true, false));
+        assert_eq!(parse(&args(&["--selftest", "--debug"])), start(None, true, true));
+        assert_eq!(parse(&args(&["--debug", "--selftest"])), start(None, true, true));
+        assert_eq!(parse(&args(&["--debug"])), start(None, false, true));
+        assert_eq!(parse(&args(&["--probe", "6", "--debug"])), start(Some(6.0), false, true));
     }
 
     #[test]
