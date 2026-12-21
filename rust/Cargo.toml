@@ -10,6 +10,7 @@ publish = false
 png = "0.18.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 
 [profile.release]
 lto = true
