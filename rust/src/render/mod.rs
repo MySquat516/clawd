@@ -5,6 +5,8 @@ use crate::core::art::{self, Pose, Rgba, Shape};
 use crate::core::geometry::Rect;
 use tiny_skia as sk;
 
+pub mod text;
+
 pub struct Canvas {
     pub width: u32,
     pub height: u32,
