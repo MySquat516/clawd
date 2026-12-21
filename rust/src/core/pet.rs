@@ -781,6 +781,11 @@ impl Pet {
         p
     }
 
+    /// Oberkante seines Kopfes in der Mitte, dort zeigt die Spitze der Sprechblase hin.
+    pub fn head(&self, now: f64) -> Point {
+        Point::new(self.pos.x, self.pos.y - f64::from(self.pose(now).lift + 8) * self.unit)
+    }
+
     /// Linke obere Ecke seiner Leinwand in Punkten.
     pub fn placement(&self) -> (f64, f64) {
         (self.pos.x - f64::from(CANVAS_W) / 2.0 * self.unit, self.pos.y - f64::from(GROUND_ROW) * self.unit)
@@ -870,6 +875,7 @@ impl Pet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::art;
     use crate::core::bubble::EffectKind;
     use crate::core::geometry::Rect;
     use crate::core::ledges::WindowInfo;
@@ -978,6 +984,26 @@ mod tests {
         let at = body(p);
         p.press(env.now, at);
         p.release(env.now + 0.05, env.bubbles);
+    }
+
+    #[test]
+    fn head_is_the_top_of_the_body() {
+        let mut env = Env::new();
+        let mut p = settled(&mut env);
+        let check = |p: &Pet, now: f64| {
+            let (pose, head, (left, top)) = (p.pose(now), p.head(now), p.placement());
+            let (gx, gy) = ((head.x - left) / U, (head.y - top) / U);
+            assert_eq!(head.x, p.pos().x);
+            assert!(
+                art::is_solid(&pose, gx, gy + 0.5) && !art::is_solid(&pose, gx, gy - 0.5),
+                "{pose:?}: Kopf bei {head:?}"
+            );
+        };
+        check(&p, env.now);
+        p.sleep_now(env.now);
+        env.run(&mut p, 0.5);
+        assert_eq!(p.pose(env.now).lift, 0, "schläft: liegt tiefer");
+        check(&p, env.now);
     }
 
     #[test]
