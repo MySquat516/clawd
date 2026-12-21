@@ -57,10 +57,10 @@ fn spoke(path: &mut sk::PathBuilder, center: Point, angle: f64, reach: f64, tip:
 }
 
 /// Das „z“ der schlafenden Figur, wie SF Pro Rounded Black in der Mac-App um `center` gesetzt: die Tinte sitzt
-/// etwas unter der Mitte, 0,48 × 0,55 der Größe, Balken 0,15 dick.
+/// etwas unter der Mitte, 0,46 × 0,54 der Größe, Balken 0,15 dick (an den Bogen der Mac-App angepasst).
 pub fn zee(center: Point, size: f64) -> Option<sk::Path> {
-    let (cx, cy) = (center.x, center.y + 0.06 * size);
-    let (w, h, bar, slant) = (0.24 * size, 0.275 * size, 0.15 * size, 0.24 * size);
+    let (cx, cy) = (center.x - 0.005 * size, center.y + 0.08 * size);
+    let (w, h, bar, slant) = (0.23 * size, 0.27 * size, 0.15 * size, 0.225 * size);
     let corners = [
         (-w, -h),
         (w, -h),
@@ -73,17 +73,18 @@ pub fn zee(center: Point, size: f64) -> Option<sk::Path> {
         (w - slant, -h + bar),
         (-w, -h + bar),
     ];
-    rounded_polygon(&corners.map(|(x, y)| (cx + x, cy + y)), 0.05 * size)
+    rounded_polygon(&corners.map(|(x, y)| (cx + x, cy + y)), 0.04 * size)
 }
 
 /// Das „!“ der erschrockenen Figur, wie SF Pro Rounded Black in der Mac-App um `center` gesetzt: ein Balken
-/// mit runden Enden und ein runder Punkt, zusammen 0,73 der Größe hoch.
+/// mit runden Enden und ein etwas breiterer runder Punkt, zusammen 0,74 der Größe hoch (an den Bogen der
+/// Mac-App angepasst).
 pub fn bang(center: Point, size: f64) -> Option<sk::Path> {
-    let half = 0.095 * size;
-    let bar = Rect::new(center.x - half, center.y - 0.36 * size, 2.0 * half, 0.48 * size);
+    let (x, half) = (center.x - 0.007 * size, 0.095 * size);
+    let bar = Rect::new(x - half, center.y - 0.368 * size, 2.0 * half, 0.496 * size);
     let mut path = sk::PathBuilder::new();
     path.push_path(&super::rounded_rect(bar, half)?);
-    path.push_circle(center.x as f32, (center.y + 0.277 * size) as f32, half as f32);
+    path.push_circle(x as f32, (center.y + 0.272 * size) as f32, (0.103 * size) as f32);
     path.finish()
 }
 
