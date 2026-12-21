@@ -185,7 +185,7 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
             scans: (0, 0.0, 0.0),
         })
     });
-    let result = pump(timer, clock);
+    let result = pump(timer, clock, opts.rests_while_screens_off());
     // Erst den Zustand herausnehmen, dann die Fenster schließen: Das Schließen schickt selbst Nachrichten.
     let state = STATE.with(|cell| cell.borrow_mut().take());
     drop(state);
@@ -198,8 +198,8 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
 
 /// Die Nachrichtenschleife: wartet auf den Zeitgeber und auf Nachrichten zugleich. Der einfache SetTimer
 /// läuft im 15,625-ms-Raster (21 statt 30 Bilder/s); ältere Windows ohne hochauflösenden Zeitgeber
-/// bekommen einen gewöhnlichen.
-fn pump(timer: HANDLE, clock: Instant) -> Result<(), String> {
+/// bekommen einen gewöhnlichen. Mit `rest` ruht der Takt, solange alle Bildschirme aus sind.
+fn pump(timer: HANDLE, clock: Instant, rest: bool) -> Result<(), String> {
     let mut target = 0.0;
     arm(timer, &clock, &mut target, 30.0);
     let mut armed = true;
@@ -208,7 +208,7 @@ fn pump(timer: HANDLE, clock: Instant) -> Result<(), String> {
         let woke = unsafe { MsgWaitForMultipleObjectsEx(1, &timer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
         if woke == WAIT_OBJECT_0 {
             match tick() {
-                Tick::Go(_) if DISPLAY_OFF.get() => {
+                Tick::Go(_) if rest && DISPLAY_OFF.get() => {
                     armed = false;
                     log::line("Pause (Bildschirme aus)");
                 }

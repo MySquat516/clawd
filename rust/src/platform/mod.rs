@@ -23,6 +23,14 @@ pub struct RunOptions {
     pub debug: bool,
 }
 
+impl RunOptions {
+    /// Ruht der Takt, solange alle Bildschirme aus sind? Nur im Alltag: Selbsttest und Probelauf haben
+    /// ein Ende und sollen es auch ohne Bildschirm erreichen, statt ewig zu warten.
+    pub fn rests_while_screens_off(&self) -> bool {
+        !self.selftest && self.seconds.is_none()
+    }
+}
+
 #[cfg(windows)]
 pub use windows::{alert, attach_console, claude_hooks, forward_hook, run};
 
@@ -56,4 +64,17 @@ pub fn attach_console() {}
 #[cfg(not(windows))]
 pub fn alert(text: &str) {
     eprintln!("{text}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_everyday_runs_rest_while_screens_are_off() {
+        assert!(RunOptions::default().rests_while_screens_off());
+        assert!(RunOptions { debug: true, ..RunOptions::default() }.rests_while_screens_off());
+        assert!(!RunOptions { selftest: true, ..RunOptions::default() }.rests_while_screens_off());
+        assert!(!RunOptions { seconds: Some(60.0), ..RunOptions::default() }.rests_while_screens_off());
+    }
 }
