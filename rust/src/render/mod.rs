@@ -7,6 +7,7 @@ use tiny_skia as sk;
 
 pub mod glyphs;
 pub mod overlay;
+pub mod sheet;
 pub mod text;
 
 pub struct Canvas {
@@ -240,25 +241,6 @@ pub fn rounded_rect(r: Rect, radius: f64) -> Option<sk::Path> {
     pb.finish()
 }
 
-/// Alle 16 Posen auf einem dunklen Bogen, fünf pro Reihe, wie in der Mac-App (ohne Beschriftung).
-pub fn pose_sheet(unit_px: u32) -> Canvas {
-    let poses = art::named_poses();
-    let (pose_w, pose_h) = (art::CANVAS_W as u32 * unit_px, art::CANVAS_H as u32 * unit_px);
-    let (cell_w, cell_h) = (pose_w + 24, pose_h + 34);
-    let cols = 5;
-    let rows = (poses.len() as u32).div_ceil(cols);
-    let mut sheet = Canvas::new(cell_w * cols, cell_h * rows);
-    let (w, h) = (f64::from(sheet.width), f64::from(sheet.height));
-    sheet.fill_rect(0.0, 0.0, w, h, Rgba::new(38, 38, 41, 255)); // (0.15, 0.15, 0.16)
-    for (i, (_, pose)) in (0u32..).zip(&poses) {
-        let left = f64::from(i % cols * cell_w + 12);
-        let top = f64::from(i / cols * cell_h + 10);
-        sheet.fill_rect(left, top, f64::from(pose_w), f64::from(pose_h), Rgba::new(255, 255, 255, 13));
-        sheet.draw_pose(pose, unit_px, left, top);
-    }
-    sheet
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,11 +321,5 @@ mod tests {
         assert_eq!(alpha(&c, 20, 0), 255, "Kante oben voll");
         assert_eq!(alpha(&c, 0, 10), 255, "Kante links voll");
         assert_eq!(alpha(&c, 20, 10), 255, "Mitte voll");
-    }
-
-    #[test]
-    fn sheet_size() {
-        let s = pose_sheet(2);
-        assert_eq!((s.width, s.height), (5 * (40 + 24), 4 * (26 + 34)));
     }
 }

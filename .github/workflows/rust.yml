@@ -37,3 +37,26 @@ jobs:
       - name: Probelauf (6 Sekunden)
         if: runner.os != 'Linux'
         run: cargo run --release --locked -- --probe 6
+
+  sheet:
+    # Zeichnet den Posenbogen mit der Mac-App und mit der Rust-Version, zum Vergleich nebeneinander.
+    name: Posenbogen
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust einrichten
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Bogen der Mac-App
+        run: |
+          swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos13.0 Clawd.swift -o clawd-mac
+          ./clawd-mac --render-sheet bogen-mac.png
+      - name: Bogen der Rust-Version
+        working-directory: rust
+        run: cargo run --release --locked -- --render-sheet ../bogen-rust.png
+      - name: Bögen hochladen
+        uses: actions/upload-artifact@v6
+        with:
+          name: posenbogen
+          path: |
+            bogen-mac.png
+            bogen-rust.png

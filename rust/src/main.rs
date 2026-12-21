@@ -17,9 +17,9 @@ fn main() -> ExitCode {
             println!("clawd {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        cli::Command::RenderPoses(path) => render::pose_sheet(12)
+        cli::Command::RenderSheet(path) => render::sheet::sheet(2.0)
             .write_png(&path)
-            .map(|()| println!("Posen gezeichnet: {}", path.display()))
+            .map(|()| println!("Posenbogen gezeichnet: {}", path.display()))
             .map_err(|e| format!("Konnte {} nicht schreiben: {e}", path.display())),
         cli::Command::Probe { seconds } => platform::run_probe(seconds),
     };

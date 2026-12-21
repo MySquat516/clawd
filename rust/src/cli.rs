@@ -6,8 +6,8 @@ use std::path::PathBuf;
 pub enum Command {
     /// Der Probebau: ein Clawd läuft unten am Bildschirm, auf Wunsch nur `seconds` lang.
     Probe { seconds: Option<f64> },
-    /// Alle Posen in ein PNG zeichnen.
-    RenderPoses(PathBuf),
+    /// Den Posenbogen wie bei der Mac-App (alle Posen und Szenen mit Blasen) in ein PNG zeichnen.
+    RenderSheet(PathBuf),
     Version,
 }
 
@@ -19,13 +19,13 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             _ => Err(format!("--probe braucht eine positive Zahl von Sekunden, nicht „{value}“.")),
         },
         [flag] if flag == "--probe" => Err("--probe braucht eine Zahl von Sekunden, zum Beispiel: --probe 20".to_string()),
-        [flag, path] if flag == "--render-poses" => Ok(Command::RenderPoses(PathBuf::from(path))),
-        [flag] if flag == "--render-poses" => {
-            Err("--render-poses braucht einen Dateinamen, zum Beispiel: --render-poses posen.png".to_string())
+        [flag, path] if flag == "--render-sheet" => Ok(Command::RenderSheet(PathBuf::from(path))),
+        [flag] if flag == "--render-sheet" => {
+            Err("--render-sheet braucht einen Dateinamen, zum Beispiel: --render-sheet posen.png".to_string())
         }
         [flag] if flag == "--version" => Ok(Command::Version),
         _ => Err(format!(
-            "Unbekannter Aufruf: {}\nMöglich sind: --probe <Sekunden>, --render-poses <Datei.png>, --version",
+            "Unbekannter Aufruf: {}\nMöglich sind: --probe <Sekunden>, --render-sheet <Datei.png>, --version",
             args.join(" ")
         )),
     }
@@ -58,8 +58,9 @@ mod tests {
     }
 
     #[test]
-    fn render_poses_takes_a_path() {
-        assert_eq!(parse(&args(&["--render-poses", "p.png"])), Ok(Command::RenderPoses("p.png".into())));
+    fn render_sheet_takes_a_path() {
+        assert_eq!(parse(&args(&["--render-sheet", "p.png"])), Ok(Command::RenderSheet("p.png".into())));
+        assert!(parse(&args(&["--render-sheet"])).unwrap_err().contains("Dateinamen"));
     }
 
     #[test]

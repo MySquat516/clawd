@@ -86,6 +86,7 @@ mod tests {
     use crate::core::bubble::ADVANCE;
     use crate::core::claude::verb_for_tool;
     use crate::core::{art, words};
+    use crate::render::sheet;
 
     const WHITE: Rgba = Rgba::new(255, 255, 255, 255);
 
@@ -106,6 +107,7 @@ mod tests {
             .chain(tools.map(String::from))
             .chain(lists.into_iter().flatten().map(|t| t.to_string()))
             .chain(art::named_poses().into_iter().map(|(name, _)| name.to_string()))
+            .chain(sheet::scenes().into_iter().map(|scene| scene.label.to_string()))
             .collect();
         let missing: Vec<String> = texts
             .iter()
