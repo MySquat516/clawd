@@ -7,15 +7,18 @@ mod layered;
 mod scan;
 mod screens;
 mod system;
+mod tray;
 
 use super::RunOptions;
 use super::meter::Meter;
 use super::pace::next_frame;
 use crate::app::selftest::SelfTest;
-use crate::app::{App, PetFrame, System, log};
+use crate::app::{App, Outcome, PetFrame, System, log};
 use crate::core::geometry::Point;
 use crate::core::settings::Settings;
-use layered::{LayeredWindow, register_class};
+use crate::render;
+use layered::{LayeredWindow, register_class, wide};
+use tray::Tray;
 use std::cell::{Cell, RefCell};
 use std::ptr::{null, null_mut};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -30,14 +33,17 @@ use windows_sys::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, GetCurrentProcess, GetProcessTimes, INFINITE,
     SetWaitableTimer, TIMER_ALL_ACCESS,
 };
-use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-    MA_NOACTIVATE, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PBT_POWERSETTINGCHANGE, PM_REMOVE,
-    PeekMessageW, PostQuitMessage, QS_ALLINPUT, TranslateMessage, WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_POWERBROADCAST, WM_QUIT,
-    WM_SETTINGCHANGE, WS_EX_TOOLWINDOW, WS_POPUP,
+    KillTimer, MA_NOACTIVATE, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MSG, MWMO_INPUTAVAILABLE, MessageBoxW,
+    MsgWaitForMultipleObjectsEx, PBT_POWERSETTINGCHANGE, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
+    QS_ALLINPUT, RegisterWindowMessageW, SM_CXSMICON, SetTimer, TranslateMessage, WM_APP, WM_CAPTURECHANGED,
+    WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 /// Die Fenster eines Clawds: die Figur fängt Klicks, die Blase nie.
@@ -54,6 +60,7 @@ struct State {
     /// Die Fensterklasse für Figur und Blase.
     class: Vec<u16>,
     pets: Vec<PetWindows>,
+    tray: Option<Tray>,
     scale: f64,
     dark: bool,
     /// Wann Bildschirme und Design zuletzt nachgesehen wurden (Sekunden seit `clock`).
@@ -75,6 +82,11 @@ enum Tick {
 
 /// So oft werden Bildschirme, Maßstab und Design nachgesehen, auch ohne Nachricht vom System.
 const SCREEN_CHECK: f64 = 2.0;
+/// Rechtsklick auf einen Clawd: `wparam` ist seine Kennung. Geht ans Steuerfenster, damit das Menü
+/// außerhalb jeder Ausleihe des Zustands aufgeht.
+const WM_PET_MENU: u32 = WM_APP + 2;
+/// Hält den Takt am Laufen, solange ein Menü oder eine Meldung offen ist (die haben eigene Schleifen).
+const MENU_TIMER: usize = 1;
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
@@ -82,6 +94,9 @@ thread_local! {
     static SCREENS_CHANGED: Cell<bool> = const { Cell::new(false) };
     /// Alle Bildschirme sind aus: Der Takt ruht.
     static DISPLAY_OFF: Cell<bool> = const { Cell::new(false) };
+    static CONTROL: Cell<HWND> = const { Cell::new(null_mut()) };
+    /// Der Explorer ist (neu) gestartet: Das Tray-Symbol muss neu angemeldet werden.
+    static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
 }
 
 pub fn run(opts: RunOptions) -> Result<(), String> {
@@ -101,6 +116,9 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
     let app = App::new(settings, screens, scale, dark, seed(), sys.as_mut());
     let class = register_class("ClawdPet", Some(pet_proc))?;
     let control = create_control()?;
+    CONTROL.set(control);
+    TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) });
+    let tray = tray::icon(&render::icon::tray(tray_px(scale))).map(|icon| Tray::add(control, icon));
     let display = unsafe {
         RegisterPowerSettingNotification(control, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE)
     };
@@ -118,6 +136,7 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
             selftest: opts.selftest.then(SelfTest::new),
             class,
             pets: Vec::new(),
+            tray,
             scale,
             dark,
             screens_checked: 0.0,
@@ -262,6 +281,12 @@ impl State {
         let (screens, scale) = screens::screens();
         if scale != self.scale || screens.as_slice() != self.app.world().screens() {
             log::line(&format!("Bildschirme: Maßstab {scale}, {screens:?}"));
+            if scale != self.scale
+                && let Some(tray) = &mut self.tray
+                && let Some(icon) = tray::icon(&render::icon::tray(tray_px(scale)))
+            {
+                tray.set_icon(icon);
+            }
             self.scale = scale;
             self.app.set_screens(screens, scale, now);
         }
@@ -371,6 +396,12 @@ unsafe extern "system" fn pet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             with_state(|s| s.release(hwnd));
             0
         }
+        WM_RBUTTONUP => {
+            if let Some(Some(id)) = with_state(|s| s.pet_at(hwnd)) {
+                unsafe { PostMessageW(CONTROL.get(), WM_PET_MENU, id, 0) };
+            }
+            0
+        }
         WM_CLOSE => {
             unsafe { PostQuitMessage(0) };
             0
@@ -418,6 +449,25 @@ unsafe extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             SCREENS_CHANGED.set(true);
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+        tray::WM_TRAY => {
+            let event = lparam as u32 & 0xffff;
+            if event == WM_LBUTTONUP || event == WM_RBUTTONUP {
+                open_menu(hwnd, None);
+            }
+            0
+        }
+        WM_PET_MENU => {
+            open_menu(hwnd, Some(wparam));
+            0
+        }
+        WM_TIMER if wparam == MENU_TIMER => {
+            tick();
+            0
+        }
+        _ if msg != 0 && msg == TASKBAR_CREATED.get() => {
+            with_state(|s| s.tray.as_ref().map(Tray::show));
+            0
+        }
         WM_POWERBROADCAST if wparam == PBT_POWERSETTINGCHANGE as WPARAM && lparam != 0 => {
             let setting = unsafe { &*(lparam as *const POWERBROADCAST_SETTING) };
             if same_guid(&setting.PowerSetting, &GUID_CONSOLE_DISPLAY_STATE) && setting.DataLength >= 1 {
@@ -428,6 +478,40 @@ unsafe extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
+}
+
+/// Zeigt das Menü der Leiste (`None`) oder eines Clawds beim Mauszeiger und führt die Wahl aus.
+/// Läuft außerhalb jeder Ausleihe des Zustands: Menü und Meldung haben eigene Nachrichtenschleifen, in
+/// denen der Takt über `MENU_TIMER` weiterläuft.
+fn open_menu(control: HWND, for_pet: Option<usize>) {
+    let Some(entries) = with_state(|s| s.app.menu(for_pet, s.sys.as_mut())) else { return };
+    let mut at = POINT { x: 0, y: 0 };
+    unsafe {
+        GetCursorPos(&mut at);
+        SetTimer(control, MENU_TIMER, 15, None);
+    }
+    if let Some(action) = tray::show_menu(control, &entries, at) {
+        let outcome = with_state(|s| {
+            let now = s.now();
+            s.app.choose(action, now, s.sys.as_mut())
+        });
+        match outcome {
+            Some(Outcome::Quit) => unsafe { PostQuitMessage(0) },
+            Some(Outcome::Failed(text)) => {
+                let (text, title) = (wide(&text), wide("Clawd"));
+                let flags = MB_OK | MB_ICONWARNING | MB_SETFOREGROUND;
+                unsafe { MessageBoxW(control, text.as_ptr(), title.as_ptr(), flags) };
+            }
+            _ => {}
+        }
+    }
+    unsafe { KillTimer(control, MENU_TIMER) };
+}
+
+/// Kantenlänge des Tray-Symbols in Pixeln beim Maßstab des Hauptbildschirms.
+fn tray_px(scale: f64) -> u32 {
+    let px = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, (scale * 96.0).round() as u32) };
+    u32::try_from(px).ok().filter(|&p| p > 0).unwrap_or(16)
 }
 
 fn same_guid(a: &GUID, b: &GUID) -> bool {
