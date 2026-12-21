@@ -4,6 +4,7 @@
 //! Koordinaten: Windows zählt wie der Kern y von oben, aber in Pixeln; der Kern rechnet in Punkten.
 
 mod layered;
+mod scan;
 mod screens;
 mod system;
 
@@ -15,11 +16,16 @@ use crate::app::{App, PetFrame, System, log};
 use crate::core::geometry::Point;
 use crate::core::settings::Settings;
 use layered::{LayeredWindow, register_class};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ptr::{null, null_mut};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Foundation::{FILETIME, HANDLE, HWND, LPARAM, LRESULT, POINT, WAIT_OBJECT_0, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Power::{
+    POWERBROADCAST_SETTING, RegisterPowerSettingNotification, UnregisterPowerSettingNotification,
+};
+use windows_sys::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
+use windows_sys::core::GUID;
 use windows_sys::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, GetCurrentProcess, GetProcessTimes, INFINITE,
     SetWaitableTimer, TIMER_ALL_ACCESS,
@@ -27,10 +33,11 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, MA_NOACTIVATE, MSG,
-    MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, PostQuitMessage, QS_ALLINPUT,
-    TranslateMessage, WM_CAPTURECHANGED, WM_CLOSE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_QUIT, WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
+    MA_NOACTIVATE, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PBT_POWERSETTINGCHANGE, PM_REMOVE,
+    PeekMessageW, PostQuitMessage, QS_ALLINPUT, TranslateMessage, WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_POWERBROADCAST, WM_QUIT,
+    WM_SETTINGCHANGE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 /// Die Fenster eines Clawds: die Figur fängt Klicks, die Blase nie.
@@ -48,6 +55,9 @@ struct State {
     class: Vec<u16>,
     pets: Vec<PetWindows>,
     scale: f64,
+    dark: bool,
+    /// Wann Bildschirme und Design zuletzt nachgesehen wurden (Sekunden seit `clock`).
+    screens_checked: f64,
     clock: Instant,
     /// Sekunden seit `clock` beim letzten Bild.
     last: f64,
@@ -63,8 +73,15 @@ enum Tick {
     End(Result<(), String>),
 }
 
+/// So oft werden Bildschirme, Maßstab und Design nachgesehen, auch ohne Nachricht vom System.
+const SCREEN_CHECK: f64 = 2.0;
+
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    /// Windows meldet geänderte Bildschirme, Skalierung, Arbeitsbereich oder Design.
+    static SCREENS_CHANGED: Cell<bool> = const { Cell::new(false) };
+    /// Alle Bildschirme sind aus: Der Takt ruht.
+    static DISPLAY_OFF: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn run(opts: RunOptions) -> Result<(), String> {
@@ -80,9 +97,13 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
         let sys = system::WinSystem::new();
         (sys.load_settings(), Box::new(sys))
     };
-    let app = App::new(settings, screens, scale, screens::dark_mode(), seed(), sys.as_mut());
+    let dark = screens::dark_mode();
+    let app = App::new(settings, screens, scale, dark, seed(), sys.as_mut());
     let class = register_class("ClawdPet", Some(pet_proc))?;
     let control = create_control()?;
+    let display = unsafe {
+        RegisterPowerSettingNotification(control, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE)
+    };
 
     let timer = [CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, 0]
         .into_iter()
@@ -98,6 +119,8 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
             class,
             pets: Vec::new(),
             scale,
+            dark,
+            screens_checked: 0.0,
             clock,
             last: 0.0,
             mouse: cursor(scale).unwrap_or_default(),
@@ -111,6 +134,9 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
     // Erst den Zustand herausnehmen, dann die Fenster schließen: Das Schließen schickt selbst Nachrichten.
     let state = STATE.with(|cell| cell.borrow_mut().take());
     drop(state);
+    if display != 0 {
+        unsafe { UnregisterPowerSettingNotification(display) };
+    }
     unsafe { DestroyWindow(control) };
     result
 }
@@ -121,11 +147,16 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
 fn pump(timer: HANDLE, clock: Instant) -> Result<(), String> {
     let mut target = 0.0;
     arm(timer, &clock, &mut target, 30.0);
+    let mut armed = true;
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     loop {
         let woke = unsafe { MsgWaitForMultipleObjectsEx(1, &timer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
         if woke == WAIT_OBJECT_0 {
             match tick() {
+                Tick::Go(_) if DISPLAY_OFF.get() => {
+                    armed = false;
+                    log::line("Pause (Bildschirme aus)");
+                }
                 Tick::Go(fps) => arm(timer, &clock, &mut target, fps),
                 Tick::End(result) => return result,
             }
@@ -138,6 +169,13 @@ fn pump(timer: HANDLE, clock: Instant) -> Result<(), String> {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
+            }
+            if !armed && !DISPLAY_OFF.get() {
+                with_state(State::resume);
+                target = clock.elapsed().as_secs_f64();
+                arm(timer, &clock, &mut target, 30.0);
+                armed = true;
+                log::line("weiter (Bildschirme an)");
             }
         } else {
             return Err("Das Warten auf den nächsten Takt ist fehlgeschlagen.".to_string());
@@ -191,11 +229,15 @@ impl State {
                 self.idle
             }
         };
+        if SCREENS_CHANGED.take() || real - self.screens_checked >= SCREEN_CHECK {
+            self.screens_checked = real;
+            self.check_screens(now);
+        }
         if let Some(mouse) = cursor(self.scale) {
             self.mouse = mouse;
         }
         if self.app.scan_due(now) {
-            self.app.set_windows(&[], now);
+            self.app.set_windows(&scan::visible_windows(self.scale), now);
         }
         let frame = self.app.frame(now, dt, self.mouse, idle);
         self.show(frame.pets);
@@ -213,6 +255,26 @@ impl State {
             return Tick::End(Ok(()));
         }
         Tick::Go(frame.fps)
+    }
+
+    /// Neue Bildschirme, neuer Maßstab oder neues Design: an die App weitergeben.
+    fn check_screens(&mut self, now: f64) {
+        let (screens, scale) = screens::screens();
+        if scale != self.scale || screens.as_slice() != self.app.world().screens() {
+            log::line(&format!("Bildschirme: Maßstab {scale}, {screens:?}"));
+            self.scale = scale;
+            self.app.set_screens(screens, scale, now);
+        }
+        let dark = screens::dark_mode();
+        if dark != self.dark {
+            self.dark = dark;
+            self.app.set_dark(dark);
+        }
+    }
+
+    /// Nach der Pause: Die Zeit dazwischen zählt nicht als ein langes Bild.
+    fn resume(&mut self) {
+        self.last = self.clock.elapsed().as_secs_f64();
     }
 
     /// Bringt die Fenster auf den Stand des Bildes: neue Clawds bekommen Fenster, fortgeschickte verlieren sie.
@@ -352,8 +414,24 @@ unsafe extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             unsafe { PostQuitMessage(0) };
             0
         }
+        WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
+            SCREENS_CHANGED.set(true);
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_POWERBROADCAST if wparam == PBT_POWERSETTINGCHANGE as WPARAM && lparam != 0 => {
+            let setting = unsafe { &*(lparam as *const POWERBROADCAST_SETTING) };
+            if same_guid(&setting.PowerSetting, &GUID_CONSOLE_DISPLAY_STATE) && setting.DataLength >= 1 {
+                // 0 aus, 1 an, 2 gedimmt
+                DISPLAY_OFF.set(setting.Data[0] == 0);
+            }
+            1
+        }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
+}
+
+fn same_guid(a: &GUID, b: &GUID) -> bool {
+    (a.data1, a.data2, a.data3, a.data4) == (b.data1, b.data2, b.data3, b.data4)
 }
 
 /// Der Mauszeiger in Punkten.
