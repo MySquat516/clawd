@@ -1,4 +1,4 @@
-//! Worte in einer eingebetteten Schrift: JetBrains Mono Medium (OFL 1.1), auf Latein verkleinert
+//! Worte in einer eingebetteten Schrift: JetBrains Mono Bold (OFL 1.1), auf Latein verkleinert
 //! (siehe `assets/fonts/README.md`). So sehen die Blasen auf jedem System gleich aus.
 
 use super::Canvas;
@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use tiny_skia as sk;
 use ttf_parser::{Face, OutlineBuilder};
 
-static FONT: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Medium.ttf");
+static FONT: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Bold.ttf");
 
 /// Eigene Zeichenbreite der Schrift je Schriftgröße (600 von 1000 Einheiten).
 pub const EM_ADVANCE: f64 = 0.6;
@@ -149,6 +149,16 @@ mod tests {
         };
         let gap = center(split..c.width) - center(0..split);
         assert!((gap - ADVANCE * 2.0).abs() <= 1.0, "Abstand der beiden „i“: {gap} Pixel");
+    }
+
+    /// Im Bild der Mac-App (`assets/szenen.png`) bedeckt „Pondering…“ in SF Mono Medium rund 950 Pixel (Maßstab 2);
+    /// macOS malt Schrift etwas fetter, darum braucht es hier einen fetteren Schnitt.
+    #[test]
+    fn words_are_as_heavy_as_on_the_mac() {
+        let mut c = Canvas::new(170, 40);
+        draw(&mut c, "Pondering…", Point::new(2.0, 14.0), 12.0, ADVANCE, WHITE, 2.0);
+        let ink: f64 = c.pixels.chunks(4).map(|p| f64::from(p[3]) / 255.0).sum();
+        assert!((860.0..=1050.0).contains(&ink), "Tinte: {ink:.0} Pixel, in der Mac-App rund 950");
     }
 
     #[test]
