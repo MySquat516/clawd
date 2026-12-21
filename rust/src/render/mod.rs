@@ -6,6 +6,7 @@ use crate::core::geometry::Rect;
 use tiny_skia as sk;
 
 pub mod glyphs;
+pub mod overlay;
 pub mod text;
 
 pub struct Canvas {
