@@ -218,6 +218,11 @@ impl World {
         }
     }
 
+    /// Die Bildschirme, der Hauptbildschirm zuerst.
+    pub fn screens(&self) -> &[Screen] {
+        &self.screens
+    }
+
     // ---- Clawds ----
 
     fn add_pet(&mut self) {

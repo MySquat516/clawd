@@ -10,6 +10,7 @@ pub mod overlay;
 pub mod sheet;
 pub mod text;
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct Canvas {
     pub width: u32,
     pub height: u32,
