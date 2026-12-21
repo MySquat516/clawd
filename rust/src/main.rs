@@ -26,7 +26,7 @@ fn main() -> ExitCode {
             .write_png(&path)
             .map(|()| println!("Posenbogen gezeichnet: {}", path.display()))
             .map_err(|e| format!("Konnte {} nicht schreiben: {e}", path.display())),
-        cli::Command::Probe { seconds } => platform::run_probe(seconds),
+        cli::Command::Probe { seconds } => platform::run(platform::RunOptions { seconds, ..Default::default() }),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

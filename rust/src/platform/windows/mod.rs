@@ -1,0 +1,382 @@
+//! Windows: die ganze App. Ein unsichtbares Steuerfenster nimmt Nachrichten des Systems an; pro Clawd
+//! zeigt ein Fenster die Figur und eines Blase und Effekte (siehe `layered`). Den Takt gibt ein
+//! hochauflösender Zeitgeber, die Maus kommt über die Fenster der Figuren.
+//! Koordinaten: Windows zählt wie der Kern y von oben, aber in Pixeln; der Kern rechnet in Punkten.
+
+mod layered;
+mod screens;
+mod system;
+
+use super::RunOptions;
+use super::meter::Meter;
+use super::pace::next_frame;
+use crate::app::selftest::SelfTest;
+use crate::app::{App, PetFrame, System, log};
+use crate::core::geometry::Point;
+use crate::core::settings::Settings;
+use layered::{LayeredWindow, register_class};
+use std::cell::RefCell;
+use std::ptr::{null, null_mut};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use windows_sys::Win32::Foundation::{FILETIME, HANDLE, HWND, LPARAM, LRESULT, POINT, WAIT_OBJECT_0, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Threading::{
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, GetCurrentProcess, GetProcessTimes, INFINITE,
+    SetWaitableTimer, TIMER_ALL_ACCESS,
+};
+use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, MA_NOACTIVATE, MSG,
+    MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, PostQuitMessage, QS_ALLINPUT,
+    TranslateMessage, WM_CAPTURECHANGED, WM_CLOSE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_QUIT, WS_EX_TOOLWINDOW, WS_POPUP,
+};
+
+/// Die Fenster eines Clawds: die Figur fängt Klicks, die Blase nie.
+struct PetWindows {
+    id: usize,
+    body: LayeredWindow,
+    bubble: LayeredWindow,
+}
+
+struct State {
+    app: App,
+    sys: Box<dyn System>,
+    selftest: Option<SelfTest>,
+    /// Die Fensterklasse für Figur und Blase.
+    class: Vec<u16>,
+    pets: Vec<PetWindows>,
+    scale: f64,
+    clock: Instant,
+    /// Sekunden seit `clock` beim letzten Bild.
+    last: f64,
+    mouse: Point,
+    idle: f64,
+    idle_checked: f64,
+    meter: Meter,
+    seconds: Option<f64>,
+}
+
+enum Tick {
+    Go(f64),
+    End(Result<(), String>),
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+pub fn run(opts: RunOptions) -> Result<(), String> {
+    if opts.debug {
+        log::enable();
+    }
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let (screens, scale) = screens::screens();
+    log::line(&format!("clawd: {} Bildschirm(e), Maßstab {scale}, {:?}", screens.len(), screens));
+    let (settings, mut sys): (Settings, Box<dyn System>) = if opts.selftest {
+        (Settings::default(), Box::new(SelfTest::system()))
+    } else {
+        let sys = system::WinSystem::new();
+        (sys.load_settings(), Box::new(sys))
+    };
+    let app = App::new(settings, screens, scale, screens::dark_mode(), seed(), sys.as_mut());
+    let class = register_class("ClawdPet", Some(pet_proc))?;
+    let control = create_control()?;
+
+    let timer = [CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, 0]
+        .into_iter()
+        .map(|flags| unsafe { CreateWaitableTimerExW(null(), null(), flags, TIMER_ALL_ACCESS) })
+        .find(|t| !t.is_null())
+        .ok_or("Der Zeitgeber ließ sich nicht anlegen.")?;
+    let clock = Instant::now();
+    STATE.with(|cell| {
+        *cell.borrow_mut() = Some(State {
+            app,
+            sys,
+            selftest: opts.selftest.then(SelfTest::new),
+            class,
+            pets: Vec::new(),
+            scale,
+            clock,
+            last: 0.0,
+            mouse: cursor(scale).unwrap_or_default(),
+            idle: 0.0,
+            idle_checked: f64::NEG_INFINITY,
+            meter: Meter::new(clock),
+            seconds: opts.seconds,
+        })
+    });
+    let result = pump(timer, clock);
+    // Erst den Zustand herausnehmen, dann die Fenster schließen: Das Schließen schickt selbst Nachrichten.
+    let state = STATE.with(|cell| cell.borrow_mut().take());
+    drop(state);
+    unsafe { DestroyWindow(control) };
+    result
+}
+
+/// Die Nachrichtenschleife: wartet auf den Zeitgeber und auf Nachrichten zugleich. Der einfache SetTimer
+/// läuft im 15,625-ms-Raster (21 statt 30 Bilder/s); ältere Windows ohne hochauflösenden Zeitgeber
+/// bekommen einen gewöhnlichen.
+fn pump(timer: HANDLE, clock: Instant) -> Result<(), String> {
+    let mut target = 0.0;
+    arm(timer, &clock, &mut target, 30.0);
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    loop {
+        let woke = unsafe { MsgWaitForMultipleObjectsEx(1, &timer, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        if woke == WAIT_OBJECT_0 {
+            match tick() {
+                Tick::Go(fps) => arm(timer, &clock, &mut target, fps),
+                Tick::End(result) => return result,
+            }
+        } else if woke == WAIT_OBJECT_0 + 1 {
+            while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
+                if msg.message == WM_QUIT {
+                    return Ok(());
+                }
+                unsafe {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        } else {
+            return Err("Das Warten auf den nächsten Takt ist fehlgeschlagen.".to_string());
+        }
+    }
+}
+
+/// Stellt den Zeitgeber auf das nächste Bild, gerechnet vom letzten Soll (`target`, Sekunden seit `clock`).
+fn arm(timer: HANDLE, clock: &Instant, target: &mut f64, fps: f64) {
+    let (next, due) = next_frame(*target, clock.elapsed().as_secs_f64(), fps);
+    *target = next;
+    unsafe { SetWaitableTimer(timer, &due, 0, None, null(), 0) };
+}
+
+fn tick() -> Tick {
+    STATE.with(|cell| {
+        // Ist der Zustand gerade anderweitig in Arbeit, wird dieses Bild ausgelassen.
+        let Ok(mut guard) = cell.try_borrow_mut() else { return Tick::Go(30.0) };
+        match guard.as_mut() {
+            Some(state) => state.tick(),
+            None => Tick::End(Ok(())),
+        }
+    })
+}
+
+/// Für Fensternachrichten: an den Zustand, wenn er gerade frei ist.
+fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
+    STATE.with(|cell| cell.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+impl State {
+    /// Sekunden seit dem Start, für die App (mit dem Uhrversatz des Selbsttests).
+    fn now(&self) -> f64 {
+        self.clock.elapsed().as_secs_f64() + self.selftest.as_ref().map_or(0.0, SelfTest::clock_offset)
+    }
+
+    fn tick(&mut self) -> Tick {
+        let instant = Instant::now();
+        let real = instant.duration_since(self.clock).as_secs_f64();
+        let dt = real - self.last;
+        self.last = real;
+        self.meter.frame(instant, cpu_seconds);
+        let now = real + self.selftest.as_ref().map_or(0.0, SelfTest::clock_offset);
+        let idle = match &self.selftest {
+            Some(test) => test.idle(), // der Selbsttest darf nicht von der Kaffeepause abhängen
+            None => {
+                if real - self.idle_checked >= 1.0 {
+                    self.idle = screens::idle_seconds();
+                    self.idle_checked = real;
+                }
+                self.idle
+            }
+        };
+        if let Some(mouse) = cursor(self.scale) {
+            self.mouse = mouse;
+        }
+        if self.app.scan_due(now) {
+            self.app.set_windows(&[], now);
+        }
+        let frame = self.app.frame(now, dt, self.mouse, idle);
+        self.show(frame.pets);
+
+        if let Some(test) = &mut self.selftest
+            && let Some(failures) = test.poll(&mut self.app, self.sys.as_mut(), real)
+        {
+            return Tick::End(match failures {
+                0 => Ok(()),
+                n => Err(format!("Der Selbsttest fand {n} Fehler.")),
+            });
+        }
+        if self.seconds.is_some_and(|limit| self.meter.elapsed(instant) >= limit) {
+            println!("{}", self.meter.report(Instant::now(), cpu_seconds()));
+            return Tick::End(Ok(()));
+        }
+        Tick::Go(frame.fps)
+    }
+
+    /// Bringt die Fenster auf den Stand des Bildes: neue Clawds bekommen Fenster, fortgeschickte verlieren sie.
+    fn show(&mut self, frames: Vec<PetFrame>) {
+        self.pets.retain(|p| frames.iter().any(|f| f.id == p.id));
+        for f in frames {
+            let index = match self.pets.iter().position(|p| p.id == f.id) {
+                Some(i) => i,
+                None => match self.open(f.id) {
+                    Ok(windows) => {
+                        self.pets.push(windows);
+                        self.pets.len() - 1
+                    }
+                    Err(e) => {
+                        log::line(&e);
+                        continue;
+                    }
+                },
+            };
+            let pet = &mut self.pets[index];
+            pet.body.show(f.body, f.body_image.as_ref());
+            pet.body.set_click_through(!f.catching);
+            match &f.overlay {
+                Some(overlay) => pet.bubble.show(overlay.rect, overlay.image.as_ref()),
+                None => pet.bubble.hide(),
+            }
+        }
+    }
+
+    fn open(&self, id: usize) -> Result<PetWindows, String> {
+        let body = LayeredWindow::new(&self.class, true)?;
+        let bubble = LayeredWindow::new(&self.class, true)?;
+        Ok(PetWindows { id, body, bubble })
+    }
+
+    /// Der Clawd, dessen Figur in `hwnd` steht.
+    fn pet_at(&self, hwnd: HWND) -> Option<usize> {
+        self.pets.iter().find(|p| p.body.hwnd() == hwnd).map(|p| p.id)
+    }
+
+    /// Links gedrückt auf einer Figur; `true`, wenn die Maus jetzt gefangen werden soll.
+    fn press(&mut self, hwnd: HWND) -> bool {
+        let Some(id) = self.pet_at(hwnd) else { return false };
+        if let Some(mouse) = cursor(self.scale) {
+            self.mouse = mouse;
+        }
+        let now = self.now();
+        self.app.press(id, now, self.mouse);
+        true
+    }
+
+    fn drag(&mut self, hwnd: HWND) {
+        if let (Some(id), Some(mouse)) = (self.pet_at(hwnd), cursor(self.scale)) {
+            self.mouse = mouse;
+            let now = self.now();
+            self.app.drag(id, now, mouse);
+        }
+    }
+
+    fn release(&mut self, hwnd: HWND) {
+        if let Some(id) = self.pet_at(hwnd) {
+            let now = self.now();
+            self.app.release(id, now);
+        }
+    }
+}
+
+unsafe extern "system" fn pet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        // Ein Klick auf Clawd darf die App im Vordergrund nicht ablösen.
+        WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+        WM_LBUTTONDOWN => {
+            // Außerhalb des Zustands: SetCapture schickt selbst Nachrichten an das Fenster.
+            if with_state(|s| s.press(hwnd)) == Some(true) {
+                unsafe { SetCapture(hwnd) };
+            }
+            0
+        }
+        WM_MOUSEMOVE => {
+            if unsafe { GetCapture() } == hwnd {
+                with_state(|s| s.drag(hwnd));
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            with_state(|s| s.release(hwnd));
+            if unsafe { GetCapture() } == hwnd {
+                unsafe { ReleaseCapture() };
+            }
+            0
+        }
+        // Die Maus ging verloren (etwa durch Alt+Tab): loslassen.
+        WM_CAPTURECHANGED => {
+            with_state(|s| s.release(hwnd));
+            0
+        }
+        WM_CLOSE => {
+            unsafe { PostQuitMessage(0) };
+            0
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// Das unsichtbare Steuerfenster: ein gewöhnliches Fenster ganz oben, damit es auch Rundrufe des Systems
+/// bekommt (anders als ein reines Nachrichtenfenster).
+fn create_control() -> Result<HWND, String> {
+    let class = register_class("ClawdControl", Some(control_proc))?;
+    let title = layered::wide("Clawd");
+    let instance = unsafe { GetModuleHandleW(null()) };
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            class.as_ptr(),
+            title.as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            null_mut(),
+            null_mut(),
+            instance,
+            null(),
+        )
+    };
+    if hwnd.is_null() {
+        return Err("Das Steuerfenster ließ sich nicht anlegen.".to_string());
+    }
+    Ok(hwnd)
+}
+
+unsafe extern "system" fn control_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        // Etwa `taskkill` ohne /F: sauber enden.
+        WM_CLOSE => {
+            unsafe { PostQuitMessage(0) };
+            0
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// Der Mauszeiger in Punkten.
+fn cursor(scale: f64) -> Option<Point> {
+    let mut p = POINT { x: 0, y: 0 };
+    (unsafe { GetCursorPos(&mut p) } != 0).then(|| Point::new(f64::from(p.x) / scale, f64::from(p.y) / scale))
+}
+
+/// Ein Startwert für den Zufall: jedes Mal anders.
+fn seed() -> u64 {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    nanos ^ u64::from(std::process::id()).rotate_left(32)
+}
+
+/// Bisher verbrauchte Rechenzeit dieses Programms in Sekunden.
+fn cpu_seconds() -> f64 {
+    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+    let ok =
+        unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) } != 0;
+    if !ok {
+        return 0.0;
+    }
+    let secs = |t: FILETIME| ((u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)) as f64 / 1e7;
+    secs(kernel) + secs(user)
+}

@@ -4,6 +4,8 @@
 
 use serde::Serialize;
 use serde_json::Value;
+use std::fs;
+use std::path::Path;
 
 /// Höchstens so viele Clawds.
 pub const MAX_PETS: usize = 12;
@@ -44,6 +46,21 @@ impl Settings {
         }
     }
 
+    /// Liest die Datei; fehlt sie oder ist sie kaputt, gelten die Standardwerte.
+    pub fn load(path: &Path) -> Settings {
+        fs::read_to_string(path).map(|text| Settings::from_json(&text)).unwrap_or_default()
+    }
+
+    /// Schreibt über eine Zwischendatei und Umbenennen, damit nie eine halbe Datei liegen bleibt.
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(|e| format!("Konnte {} nicht anlegen ({e}).", dir.display()))?;
+        }
+        let temp = path.with_extension("json.tmp");
+        fs::write(&temp, self.to_json()).map_err(|e| format!("Konnte {} nicht schreiben ({e}).", temp.display()))?;
+        fs::rename(&temp, path).map_err(|e| format!("Konnte {} nicht ersetzen ({e}).", path.display()))
+    }
+
     pub fn to_json(&self) -> String {
         let mut text = serde_json::to_string_pretty(self).expect("Einstellungen lassen sich immer schreiben");
         text.push('\n');
@@ -54,6 +71,26 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_and_load_round_trip() {
+        let dir = std::env::temp_dir().join(format!("clawd-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("Clawd").join("settings.json");
+        let s = Settings { pet_count: 3, unit: 7.0, walk_on_windows: false, ..Settings::default() };
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), s);
+        assert!(!path.with_extension("json.tmp").exists(), "keine Zwischendatei bleibt liegen");
+        Settings::default().save(&path).unwrap();
+        assert_eq!(Settings::load(&path), Settings::default(), "die alte Datei wird ersetzt");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_without_file_gives_defaults() {
+        let missing = std::env::temp_dir().join("clawd-gibt-es-nicht").join("settings.json");
+        assert_eq!(Settings::load(&missing), Settings::default());
+    }
 
     #[test]
     fn defaults_like_the_mac_app() {
