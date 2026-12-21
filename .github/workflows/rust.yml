@@ -60,3 +60,9 @@ jobs:
           path: |
             bogen-mac.png
             bogen-rust.png
+      # Der Abgleich in der Cloud kann Artefakte nicht laden, das Protokoll aber schon.
+      - name: Bogen der Mac-App als Text ins Protokoll
+        run: |
+          echo "::group::bogen-mac.png (Base64)"
+          base64 -i bogen-mac.png | fold -w 120
+          echo "::endgroup::"
