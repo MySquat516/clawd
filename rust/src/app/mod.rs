@@ -5,7 +5,9 @@
 //! führt sie selbst aus; was das System erledigen muss (Einstellungen speichern, Hooks, Autostart),
 //! geht über den schmalen Trait `System`. Pixel sind Gerätepixel: Punkte mal `scale`.
 
+pub mod log;
 pub mod message;
+pub mod selftest;
 mod view;
 
 use crate::core::geometry::{Point, Screen};

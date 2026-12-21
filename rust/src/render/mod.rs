@@ -6,6 +6,7 @@ use crate::core::geometry::Rect;
 use tiny_skia as sk;
 
 pub mod glyphs;
+pub mod icon;
 pub mod overlay;
 pub mod sheet;
 pub mod text;
@@ -49,6 +50,16 @@ impl Canvas {
     fn span(from: f64, to: f64, limit: u32) -> std::ops::Range<u32> {
         let clamp = |v: f64| (v.ceil() as i64).clamp(0, i64::from(limit)) as u32;
         clamp(from - 0.5)..clamp(to - 0.5)
+    }
+
+    /// Macht alle Pixel durchsichtig, deren Mittelpunkt im Rechteck liegt (ausstanzen).
+    pub fn clear_rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
+        for py in Self::span(y, y + h, self.height) {
+            for px in Self::span(x, x + w, self.width) {
+                let i = ((py * self.width + px) * 4) as usize;
+                self.pixels[i..i + 4].fill(0);
+            }
+        }
     }
 
     /// Füllt alle Pixel, deren Mittelpunkt im Rechteck liegt („source over“).
