@@ -13,6 +13,11 @@ fn main() -> ExitCode {
         }
     };
     let result = match command {
+        cli::Command::Hook => {
+            // Bis der Nachrichtenweg steht: die Eingabe lesen und still enden, damit Claude Code nie wartet.
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            return ExitCode::SUCCESS;
+        }
         cli::Command::Version => {
             println!("clawd {}", env!("CARGO_PKG_VERSION"));
             Ok(())

@@ -5,6 +5,7 @@
 //! und ist mit `cargo test` geprüft, `render` malt ihn in ein Pixelbild, `platform` spricht mit
 //! dem Betriebssystem.
 
+pub mod app;
 pub mod cli;
 pub mod core;
 pub mod platform;

@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
+    /// Von Claude Code aufgerufen: einen Schritt an das laufende Clawd weitergeben, still und mit Code 0.
+    Hook,
     /// Der Probebau: ein Clawd läuft unten am Bildschirm, auf Wunsch nur `seconds` lang.
     Probe { seconds: Option<f64> },
     /// Den Posenbogen wie bei der Mac-App (alle Posen und Szenen mit Blasen) in ein PNG zeichnen.
@@ -13,6 +15,8 @@ pub enum Command {
 
 pub fn parse(args: &[String]) -> Result<Command, String> {
     match args {
+        // Die Exec-Form unter Windows hängt die Markierung als weiteres Argument an.
+        [flag, ..] if flag == "--hook" => Ok(Command::Hook),
         [] => Ok(Command::Probe { seconds: None }),
         [flag, value] if flag == "--probe" => match value.parse::<f64>() {
             Ok(seconds) if seconds.is_finite() && seconds > 0.0 => Ok(Command::Probe { seconds: Some(seconds) }),
@@ -61,6 +65,13 @@ mod tests {
     fn render_sheet_takes_a_path() {
         assert_eq!(parse(&args(&["--render-sheet", "p.png"])), Ok(Command::RenderSheet("p.png".into())));
         assert!(parse(&args(&["--render-sheet"])).unwrap_err().contains("Dateinamen"));
+    }
+
+    #[test]
+    fn hook_ignores_extra_args() {
+        assert_eq!(parse(&args(&["--hook"])), Ok(Command::Hook));
+        let marked = args(&["--hook", "# clawd-desktop-buddy"]);
+        assert_eq!(parse(&marked), Ok(Command::Hook), "die Markierung der Exec-Form");
     }
 
     #[test]
