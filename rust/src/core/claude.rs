@@ -191,7 +191,7 @@ pub fn verb_for_tool(tool: &str) -> Option<&'static str> {
     match tool {
         "Read" | "NotebookRead" => Some("Liest…"),
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => Some("Schreibt…"),
-        "Bash" => Some("Führt Befehl aus…"),
+        "Bash" | "PowerShell" => Some("Führt Befehl aus…"),
         "Glob" | "Grep" => Some("Sucht…"),
         "WebFetch" | "WebSearch" => Some("Surft…"),
         "TodoWrite" | "Task" | "Agent" => Some("Plant…"),
@@ -341,5 +341,11 @@ mod tests {
         for (tool, verb) in expected {
             assert_eq!(verb_for_tool(tool), verb, "{tool}");
         }
+    }
+
+    #[test]
+    fn powershell_runs_commands_like_bash() {
+        // Unter Windows führt Claude Code Befehle mit dem Werkzeug „PowerShell“ aus (Testrunde auf dem PC).
+        assert_eq!(verb_for_tool("PowerShell"), verb_for_tool("Bash"));
     }
 }
