@@ -6,8 +6,8 @@ use std::ptr::{null, null_mut};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_WRITE, GetLastError, HANDLE,
-    HWND, INVALID_HANDLE_VALUE,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_WRITE,
+    GetLastError, HANDLE, HWND, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, OPEN_EXISTING, PIPE_ACCESS_INBOUND, ReadFile, WriteFile,
@@ -58,8 +58,10 @@ impl Server {
             let (pipe, wake) = (pipe as HANDLE, wake as HWND);
             // Immer dieselbe Instanz: Die Sperre bleibt, solange Clawd läuft.
             loop {
+                // Kam ein Absender schon vor dem Warten (ERROR_PIPE_CONNECTED) oder ist er sogar schon wieder
+                // weg (ERROR_NO_DATA), liegen seine Zeilen trotzdem in der Pipe und werden gelesen.
                 let connected = unsafe { ConnectNamedPipe(pipe, null_mut()) } != 0
-                    || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
+                    || matches!(unsafe { GetLastError() }, ERROR_PIPE_CONNECTED | ERROR_NO_DATA);
                 if connected {
                     for line in read_lines(pipe) {
                         if tx.send(line).is_err() {
