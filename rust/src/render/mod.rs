@@ -5,6 +5,7 @@ use crate::core::art::{self, Pose, Rgba, Shape};
 use crate::core::geometry::Rect;
 use tiny_skia as sk;
 
+pub mod glyphs;
 pub mod text;
 
 pub struct Canvas {
