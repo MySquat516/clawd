@@ -1,0 +1,163 @@
+# Baut und prüft die Rust-Version von Clawd auf macOS, Windows und Linux und packt die ZIP-Dateien für
+# Windows. Ist alles grün und die Version aus Cargo.toml noch nicht veröffentlicht, liegen genau diese
+# Dateien danach in einem Release-Entwurf. Veröffentlicht wird er von Hand, dabei entsteht auch der Tag.
+name: Rust
+
+on:
+  push:
+    branches: [main, rust]
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust.yml"
+  pull_request:
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+          - os: windows-latest
+            zip: Clawd-windows-x64
+          - os: windows-11-arm
+            zip: Clawd-windows-arm64
+          - os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust einrichten
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - name: Tests
+        run: cargo test --locked
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Release-Build
+        run: cargo build --release --locked
+      - name: Probelauf (6 Sekunden)
+        if: runner.os != 'Linux'
+        run: cargo run --release --locked -- --probe 6
+      # Über cargo, weil PowerShell auf Fensterprogramme nicht wartet.
+      - name: Selbsttest mit echten Fenstern
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: cargo run --release --locked -- --selftest --debug
+      - name: Lizenzhinweise vollständig
+        if: runner.os == 'Linux'
+        run: cargo run --locked --example lizenzen -- --check
+      # Windows PowerShell, weil sie auf jedem PC da ist.
+      - name: ZIP-Datei packen
+        if: matrix.zip
+        shell: powershell
+        run: .\pack.ps1
+      - name: Die Prüfung beim Packen schlägt an
+        if: matrix.zip
+        shell: powershell
+        run: |
+          # Ein Programm ohne eingebaute C-Laufzeit, wie Clawd.exe es ohne .cargo/config.toml wäre.
+          Set-Content "$env:RUNNER_TEMP\probe.rs" 'fn main() {}'
+          rustc "$env:RUNNER_TEMP\probe.rs" -C target-feature=-crt-static -o "$env:RUNNER_TEMP\probe.exe"
+          try { .\pack.ps1 -Exe "$env:RUNNER_TEMP\probe.exe"; $message = 'keine Meldung' } catch { $message = "$_" }
+          Write-Host $message
+          if ($message -notmatch 'Visual C\+\+') { throw 'pack.ps1 hat die fehlende Laufzeit nicht bemerkt.' }
+      # So wie jemand, der die Datei zum zweiten Mal herunterlädt und entpackt.
+      - name: Clawd aus der ZIP-Datei starten
+        if: matrix.zip
+        timeout-minutes: 5
+        shell: powershell
+        run: |
+          $dir = "$env:RUNNER_TEMP\${{ matrix.zip }} (1)"
+          Expand-Archive "target\pack\${{ matrix.zip }}.zip" $dir
+          Get-ChildItem $dir -Recurse -File | ForEach-Object { '{0,10:N0}  {1}' -f $_.Length, $_.FullName.Substring($dir.Length + 1) }
+          function Clawd([string]$arguments) {
+            $run = Start-Process "$dir\Clawd.exe" $arguments -Wait -PassThru -NoNewWindow `
+              -RedirectStandardOutput "$env:RUNNER_TEMP\aus.txt" -RedirectStandardError "$env:RUNNER_TEMP\fehler.txt"
+            Get-Content "$env:RUNNER_TEMP\aus.txt", "$env:RUNNER_TEMP\fehler.txt" -Encoding UTF8 | Write-Host
+            if ($run.ExitCode -ne 0) { throw "Clawd.exe $arguments endet mit Code $($run.ExitCode)." }
+          }
+          Clawd '--version'
+          Clawd '--selftest'
+          Clawd '--claude-hooks an'
+          $settings = Get-Content "$env:USERPROFILE\.claude\settings.json" -Raw
+          if (-not $settings.Contains('${{ matrix.zip }} (1)\\Clawd.exe')) { throw 'Clawd steht nicht in den Einstellungen.' }
+          Clawd '--claude-hooks aus'
+      - name: ZIP-Datei bereitstellen
+        if: matrix.zip
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.zip }}
+          path: rust/target/pack/${{ matrix.zip }}.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  sheet:
+    # Zeichnet den Posenbogen mit der Mac-App und mit der Rust-Version, zum Vergleich nebeneinander.
+    name: Posenbogen
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust einrichten
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Bogen der Mac-App
+        run: |
+          swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos13.0 Clawd.swift -o clawd-mac
+          ./clawd-mac --render-sheet bogen-mac.png
+      - name: Bogen der Rust-Version
+        working-directory: rust
+        run: cargo run --release --locked -- --render-sheet ../bogen-rust.png
+      - name: Bögen hochladen
+        uses: actions/upload-artifact@v6
+        with:
+          name: posenbogen
+          path: |
+            bogen-mac.png
+            bogen-rust.png
+      # Der Abgleich in der Cloud kann Artefakte nicht laden, das Protokoll aber schon.
+      - name: Bogen der Mac-App als Text ins Protokoll
+        run: |
+          echo "::group::bogen-mac.png (Base64)"
+          base64 -i bogen-mac.png | fold -w 120
+          echo "::endgroup::"
+
+  draft:
+    name: Release-Entwurf
+    if: github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-latest
+    concurrency: release-entwurf
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: ZIP-Dateien holen
+        uses: actions/download-artifact@v8
+        with:
+          pattern: Clawd-windows-*
+          path: zip
+          merge-multiple: true
+      - name: Entwurf anlegen oder erneuern
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml | head -n 1)
+          tag="v$version"
+          sha256sum zip/Clawd-windows-x64.zip zip/Clawd-windows-arm64.zip
+          about=(--draft --target "$GITHUB_SHA" --title "Clawd $version" --notes-file rust/RELEASE.md)
+          case "$(gh release view "$tag" --json isDraft --jq .isDraft || echo keins)" in
+            keins) gh release create "$tag" zip/*.zip "${about[@]}" ;;
+            true)  gh release edit "$tag" "${about[@]}"
+                   gh release upload "$tag" zip/*.zip --clobber ;;
+            false) echo "$tag ist schon veröffentlicht. Für ein neues Release die Version in Cargo.toml erhöhen." ;;
+            *)     echo "Unerwartete Antwort von GitHub."; exit 1 ;;
+          esac

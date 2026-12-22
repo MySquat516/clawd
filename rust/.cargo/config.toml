@@ -1,0 +1,4 @@
+# Unter Windows kommt die C-Laufzeit mit in die Datei. Sonst bräuchte Clawd.exe die „Visual C++
+# Redistributable“, die nicht auf jedem PC installiert ist.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
