@@ -3,34 +3,46 @@
 //! Haupt-Thread.
 //! Koordinaten: AppKit zählt y von unten, der Kern von oben (siehe `screens`).
 
+mod channel;
+mod menu;
 mod panel;
 mod scan;
 mod screens;
+mod system;
 
 use super::RunOptions;
 use super::meter::Meter;
+use super::single;
+use crate::app::message::Message;
 use crate::app::selftest::SelfTest;
-use crate::app::{App, DrySystem, PetFrame, System, log};
+use crate::app::{App, Outcome, PetFrame, System, log};
+use crate::core::claude::ClaudeEvent;
 use crate::core::geometry::Point;
+use crate::core::hooks;
 use crate::core::settings::Settings;
+use crate::core::world::MenuAction;
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{MainThreadMarker, MainThreadOnly, available, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDidChangeScreenParametersNotification, NSCursor,
-    NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
-    NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
+    NSAlert, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
+    NSApplicationDidChangeScreenParametersNotification, NSCursor, NSEvent, NSEventModifierFlags, NSEventType, NSMenu,
+    NSMenuDelegate, NSMenuItem, NSStatusBar, NSView, NSWorkspace,
+    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceScreensDidSleepNotification,
+    NSWorkspaceScreensDidWakeNotification,
 };
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNotificationName, NSObject, NSObjectProtocol, NSPoint, NSRunLoop,
-    NSRunLoopCommonModes, NSTimer,
+    NSRunLoopCommonModes, NSString, NSTimer, ns_string,
 };
+use menu::Target;
 use panel::{Panel, Place};
 use screens::Layout;
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use system::MacSystem;
 
 /// Die Fenster eines Clawds: die Figur fängt Klicks, die Blase nie.
 struct PetPanels {
@@ -46,6 +58,8 @@ struct State {
     /// Im Selbsttest: Bilder, in denen ein echtes Fenster nicht so war, wie der Kern es wollte.
     window_faults: usize,
     pets: Vec<PetPanels>,
+    /// Bekommt alles, was macOS meldet: Bildschirme, Menüwahl, Nachrichten.
+    controller: Retained<Controller>,
     layout: Layout,
     dark: bool,
     /// Wann Bildschirme und Design zuletzt nachgesehen wurden (Sekunden seit `clock`).
@@ -76,6 +90,8 @@ thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
     /// macOS meldet geänderte Bildschirme.
     static SCREENS_CHANGED: Cell<bool> = const { Cell::new(false) };
+    /// Die Aktionen des Menüs, das zuletzt aufging; die Menüpunkte kennen ihre Stelle darin.
+    static MENU: RefCell<Vec<MenuAction>> = const { RefCell::new(Vec::new()) };
     /// Womit `run` endet.
     static RESULT: RefCell<Result<(), String>> = const { RefCell::new(Ok(())) };
 }
@@ -111,6 +127,41 @@ define_class!(
         fn screens_woke(&self, _note: &NSNotification) {
             with_state(State::resume);
         }
+
+        /// Von `--hook` oder einem zweiten Start.
+        #[unsafe(method(message:))]
+        fn message(&self, note: &NSNotification) {
+            match channel::message(note) {
+                Some(message) => receive(message),
+                None => log::line("Nachricht ohne Sinn, übergangen"),
+            }
+        }
+
+        /// Jemand hat einen Menüpunkt gewählt.
+        #[unsafe(method(choose:))]
+        fn choose(&self, item: &NSMenuItem) {
+            let action = MENU.with_borrow(|actions| actions.get(item.tag() as usize).copied());
+            if let Some(action) = action {
+                perform(action, self.mtm());
+            }
+        }
+    }
+
+    unsafe impl NSApplicationDelegate for Controller {
+        /// Clawd läuft schon und wird noch einmal geöffnet: alle zum Mauszeiger.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn reopen(&self, _app: &NSApplication, _visible: bool) -> bool {
+            receive(Message::Call);
+            false
+        }
+    }
+
+    unsafe impl NSMenuDelegate for Controller {
+        /// Das Menü in der Menüleiste geht gleich auf.
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, menu: &NSMenu) {
+            self.fill(menu, None);
+        }
     }
 );
 
@@ -118,6 +169,14 @@ impl Controller {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(());
         unsafe { msg_send![super(this), init] }
+    }
+
+    /// Füllt das Menü der Leiste (`None`) oder eines Clawds.
+    fn fill(&self, menu: &NSMenu, for_pet: Option<usize>) {
+        if let Some(entries) = with_state(|s| s.app.menu(for_pet, s.sys.as_mut())) {
+            let target = Target { object: self, method: sel!(choose:) };
+            MENU.set(menu::fill(menu, &entries, &target, self.mtm()));
+        }
     }
 
     /// Meldet sich für alles an, was macOS von sich aus sagt.
@@ -145,23 +204,40 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
     let ns_app = NSApplication::sharedApplication(mtm);
     ns_app.setActivationPolicy(NSApplicationActivationPolicy::Accessory); // kein Dock-Symbol
 
+    let (settings, mut sys, _lock): (Settings, Box<dyn System>, _) = if opts.selftest {
+        (Settings::default(), Box::new(SelfTest::system()), None)
+    } else {
+        let sys = MacSystem::new();
+        let lock = match sys.lock_file().map(|file| single::claim(&file)) {
+            Some(Ok(None)) => {
+                // Clawd läuft schon: Es soll alle Clawds zum Mauszeiger rufen, dieser Start endet hier.
+                log::line("Clawd läuft schon, ich rufe alle zum Mauszeiger.");
+                channel::send(&Message::Call);
+                return Ok(());
+            }
+            Some(Ok(lock)) => lock,
+            Some(Err(e)) => {
+                log::line(&e);
+                None
+            }
+            None => None,
+        };
+        (sys.load_settings(), Box::new(sys), lock)
+    };
     let layout = screens::layout(mtm).unwrap_or_else(screens::fallback);
     log::line(&format!("clawd: {layout:?}"));
-    let (settings, mut sys): (Settings, Box<dyn System>) = if opts.selftest {
-        (Settings::default(), Box::new(SelfTest::system()))
-    } else {
-        (Settings::default(), Box::new(DrySystem::default()))
-    };
     let dark = screens::dark_mode(mtm);
     let app = App::new(settings, layout.screens.clone(), layout.scale, dark, seed(), sys.as_mut());
     let clock = Instant::now();
     let mouse = screens::mouse(layout.height);
+    let controller = Controller::new(mtm);
     let state = State {
         app,
         sys,
         selftest: opts.selftest.then(SelfTest::new),
         window_faults: 0,
         pets: Vec::new(),
+        controller: controller.clone(),
         layout,
         dark,
         screens_checked: 0.0,
@@ -180,11 +256,17 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
         mtm,
     };
     STATE.with(|cell| *cell.borrow_mut() = Some(state));
-    let controller = Controller::new(mtm);
     controller.listen();
+    ns_app.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
+    let status = menu::status_item(ProtocolObject::from_ref(&*controller), mtm);
+    if !opts.selftest {
+        // Echte Sitzungen von Claude Code würden den Selbsttest stören.
+        unsafe { channel::listen(&controller, sel!(message:)) };
+    }
     with_state(|s| s.schedule(60.0));
     ns_app.run();
 
+    NSStatusBar::systemStatusBar().removeStatusItem(&status);
     // Erst den Zustand herausnehmen, dann die Fenster schließen: Das Schließen kann selbst etwas melden.
     let state = STATE.with(|cell| cell.borrow_mut().take());
     if let Some(timer) = state.as_ref().and_then(|s| s.timer.as_ref()) {
@@ -232,9 +314,78 @@ enum Button {
 }
 
 /// Die Ansicht einer Figur gibt ihre Maus hierher.
-fn mouse(pet: usize, button: Button, _event: &NSEvent, _view: &NSView) {
+fn mouse(pet: usize, button: Button, event: &NSEvent, view: &NSView) {
     if button != Button::Menu {
         with_state(|s| s.mouse(pet, button));
+        return;
+    }
+    // Außerhalb jeder Ausleihe des Zustands: Solange das Menü offen ist, läuft der Takt weiter.
+    if let Some(controller) = with_state(|s| s.controller.clone()) {
+        let menu = NSMenu::new(controller.mtm());
+        controller.fill(&menu, Some(pet));
+        NSMenu::popUpContextMenu_withEvent_forView(&menu, event, view);
+    }
+}
+
+fn receive(message: Message) {
+    with_state(|s| {
+        log::line(&format!("Nachricht: {}", message.line()));
+        let now = s.now();
+        s.app.message(message, now);
+    });
+}
+
+/// Führt einen Menüpunkt aus, außerhalb jeder Ausleihe des Zustands: Eine Meldung wartet auf ihren Knopf.
+fn perform(action: MenuAction, mtm: MainThreadMarker) {
+    let outcome = with_state(|s| {
+        let now = s.now();
+        s.app.choose(action, now, s.sys.as_mut())
+    });
+    match outcome {
+        Some(Outcome::Quit) => {
+            with_state(|s| s.end(Ok(())));
+        }
+        Some(Outcome::Failed(text)) => show_alert(&text, mtm),
+        _ => {}
+    }
+}
+
+/// Eine Meldung mit einem Knopf. Dafür kommt Clawd ausnahmsweise nach vorne.
+fn show_alert(text: &str, mtm: MainThreadMarker) {
+    let ns_app = NSApplication::sharedApplication(mtm);
+    if available!(macos = 14.0) {
+        ns_app.activate();
+    } else {
+        #[allow(deprecated)]
+        ns_app.activateIgnoringOtherApps(true);
+    }
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(ns_string!("Clawd"));
+    alert.setInformativeText(&NSString::from_str(text));
+    alert.runModal();
+}
+
+/// Eine Meldung für Menschen, wenn kein Terminal zuhört (etwa beim Start aus dem Finder).
+pub fn alert(text: &str) {
+    if let Some(mtm) = MainThreadMarker::new() {
+        show_alert(text, mtm);
+    }
+}
+
+/// `--claude-hooks`: ein- oder austragen (`Some`) oder nur nachsehen; gibt die Zeile wie die Swift-App zurück.
+pub fn claude_hooks(change: Option<bool>) -> Result<String, String> {
+    let mut sys = MacSystem::new();
+    if let Some(on) = change {
+        sys.set_hooks(on)?;
+    }
+    Ok(hooks::status_line(&sys.hook_events()))
+}
+
+/// `--hook`: Claude Codes Eingabe an das laufende Clawd. Still, auch wenn keins läuft.
+pub fn forward_hook(input: &str) {
+    let Ok(json) = serde_json::from_str(input) else { return };
+    if let Some(event) = ClaudeEvent::from_hook_json(&json) {
+        channel::send(&Message::Claude(event));
     }
 }
 

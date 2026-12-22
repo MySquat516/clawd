@@ -11,7 +11,7 @@ pub fn claim(path: &Path) -> Result<Option<File>, String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(failed)?;
     }
-    let file = File::options().create(true).append(true).open(path).map_err(failed)?;
+    let file = File::options().create(true).write(true).truncate(false).open(path).map_err(failed)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),

@@ -203,6 +203,14 @@ pub fn installed_events(root: &Value) -> Vec<String> {
     names
 }
 
+/// Was `--claude-hooks` antwortet.
+pub fn status_line(events: &[String]) -> String {
+    if events.is_empty() {
+        return "Claude-Code-Hooks: aus".to_string();
+    }
+    format!("Claude-Code-Hooks: an ({} Ereignisse: {})", events.len(), events.join(", "))
+}
+
 /// Die Clawd-Programme, die in den Einträgen für die Shell stehen, jedes einmal und sortiert. Auf dem Mac
 /// kann das eine andere Fassung von Clawd sein, die noch da ist und ihre Einträge behalten soll.
 pub fn shell_programs(root: &Value) -> Vec<String> {
@@ -649,5 +657,12 @@ mod tests {
         for good in [EXE, "/Volumes/Clawd/Clawd.app/Contents/MacOS/Clawd", "/opt/clawd"] {
             assert_eq!(fixed_place(good), Ok(()), "{good}");
         }
+    }
+
+    #[test]
+    fn status_line_like_the_mac_app() {
+        assert_eq!(status_line(&[]), "Claude-Code-Hooks: aus");
+        let events = ["PreToolUse".to_string(), "Stop".to_string()];
+        assert_eq!(status_line(&events), "Claude-Code-Hooks: an (2 Ereignisse: PreToolUse, Stop)");
     }
 }
