@@ -15,6 +15,8 @@ pub enum Command {
     RenderSheet(PathBuf),
     /// Das Symbol von Clawd.exe als ICO-Datei schreiben (`assets/clawd.ico`).
     RenderIco(PathBuf),
+    /// Das Symbol von Clawd.app als ICNS-Datei schreiben (macht `pack.sh`).
+    RenderIcns(PathBuf),
     Version,
 }
 
@@ -56,11 +58,15 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         ["--render-ico"] => {
             Err("--render-ico braucht einen Dateinamen, zum Beispiel: --render-ico clawd.ico".to_string())
         }
+        ["--render-icns", path] => Ok(Command::RenderIcns(PathBuf::from(path))),
+        ["--render-icns"] => {
+            Err("--render-icns braucht einen Dateinamen, zum Beispiel: --render-icns clawd.icns".to_string())
+        }
         ["--version"] => Ok(Command::Version),
         _ => Err(format!(
             "Unbekannter Aufruf: {}\nMöglich sind: --selftest, --debug, --probe <Sekunden>, \
              --claude-hooks an|aus|status, --render-sheet <Datei.png>, \
-             --render-ico <Datei.ico>, --version",
+             --render-ico <Datei.ico>, --render-icns <Datei.icns>, --version",
             args.join(" ")
         )),
     }
@@ -148,5 +154,11 @@ mod tests {
     #[test]
     fn unknown_is_an_error_in_german() {
         assert!(parse(&args(&["--quatsch"])).unwrap_err().contains("Unbekannt"));
+    }
+
+    #[test]
+    fn render_icns_takes_a_path() {
+        assert_eq!(parse(&args(&["--render-icns", "c.icns"])), Ok(Command::RenderIcns("c.icns".into())));
+        assert!(parse(&args(&["--render-icns"])).unwrap_err().contains("Dateinamen"));
     }
 }

@@ -6,6 +6,7 @@
 
 pub mod meter;
 pub mod pace;
+pub mod single;
 
 #[cfg(target_os = "macos")]
 mod macos;

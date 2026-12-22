@@ -7,6 +7,7 @@
 
 use clawd::{cli, platform, render};
 use std::io::Read;
+use std::path::Path;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -54,9 +55,8 @@ fn main() -> ExitCode {
             .write_png(&path)
             .map(|()| println!("Posenbogen gezeichnet: {}", path.display()))
             .map_err(|e| format!("Konnte {} nicht schreiben: {e}", path.display())),
-        cli::Command::RenderIco(path) => std::fs::write(&path, render::icon::ico())
-            .map(|()| println!("Symbol geschrieben: {}", path.display()))
-            .map_err(|e| format!("Konnte {} nicht schreiben: {e}", path.display())),
+        cli::Command::RenderIco(path) => write_icon(&path, &render::icon::ico()),
+        cli::Command::RenderIcns(path) => write_icon(&path, &render::icon::icns()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -65,4 +65,10 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn write_icon(path: &Path, data: &[u8]) -> Result<(), String> {
+    std::fs::write(path, data)
+        .map(|()| println!("Symbol geschrieben: {}", path.display()))
+        .map_err(|e| format!("Konnte {} nicht schreiben: {e}", path.display()))
 }
