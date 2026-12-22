@@ -8,6 +8,7 @@ use tiny_skia as sk;
 pub mod glyphs;
 pub mod icon;
 pub mod overlay;
+pub mod popup;
 pub mod sheet;
 pub mod text;
 

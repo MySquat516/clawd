@@ -48,6 +48,13 @@ impl Rect {
         Rect::new(self.x, height - self.bottom(), self.w, self.h)
     }
 
+    /// Was beide Rechtecke gemeinsam haben.
+    pub fn overlap(&self, other: &Rect) -> Option<Rect> {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let (right, bottom) = (self.right().min(other.right()), self.bottom().min(other.bottom()));
+        (right > x && bottom > y).then(|| Rect::new(x, y, right - x, bottom - y))
+    }
+
     /// Um `d` nach allen Seiten vergrößert (negativ: verkleinert).
     pub fn grown(&self, d: f64) -> Rect {
         Rect::new(self.x - d, self.y - d, self.w + 2.0 * d, self.h + 2.0 * d)
@@ -97,6 +104,14 @@ mod tests {
         assert_eq!(screen_near(&[left, right], Point::new(-50.0, 300.0)), left);
         assert_eq!(screen_near(&[left, right], Point::new(1000.0, 100.0)), right, "auf der gemeinsamen Kante: der, der ihn enthält");
         assert_eq!(screen_near(&[], Point::new(5.0, 5.0)), FALLBACK_SCREEN);
+    }
+
+    #[test]
+    fn overlap_is_the_common_part() {
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        assert_eq!(screen.overlap(&Rect::new(-10.0, 30.0, 2000.0, 700.0)), Some(Rect::new(0.0, 30.0, 1000.0, 700.0)));
+        assert_eq!(screen.overlap(&Rect::new(1000.0, 0.0, 10.0, 10.0)), None, "nur die Kante gemeinsam");
+        assert_eq!(screen.overlap(&Rect::default()), None);
     }
 
     #[test]

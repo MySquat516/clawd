@@ -5,6 +5,7 @@ pub mod art;
 pub mod rng;
 pub mod words;
 pub mod claude;
+pub mod desktop;
 pub mod hooks;
 pub mod settings;
 pub mod geometry;

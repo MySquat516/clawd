@@ -52,6 +52,27 @@ pub fn claude_hooks(_change: Option<bool>) -> Result<String, String> {
 #[cfg(not(any(target_os = "macos", windows)))]
 pub fn forward_hook(_input: &str) {}
 
+/// `--install` und `--uninstall`: Nur unter Linux trägt sich Clawd selbst ins Startmenü ein.
+#[cfg(any(target_os = "macos", windows))]
+pub fn install() -> Result<String, String> {
+    Err("--install gibt es nur unter Linux. Hier startest du Clawd einfach per Doppelklick.".to_string())
+}
+
+#[cfg(any(target_os = "macos", windows))]
+pub fn uninstall() -> Result<String, String> {
+    Err("--uninstall gibt es nur unter Linux. Wie du Clawd hier entfernst, steht in der Anleitung.".to_string())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn install() -> Result<String, String> {
+    Err("--install kommt noch.".to_string())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn uninstall() -> Result<String, String> {
+    Err("--uninstall kommt noch.".to_string())
+}
+
 /// Nur Windows trennt Programme mit und ohne Konsole.
 #[cfg(not(windows))]
 pub fn attach_console() {}
