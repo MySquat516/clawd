@@ -1,4 +1,4 @@
-//! Es läuft immer nur ein Clawd. Auf dem Mac (und später unter Linux) hält das laufende eine Sperre auf
+//! Es läuft immer nur ein Clawd. Auf dem Mac und unter Linux hält das laufende eine Sperre auf
 //! eine Datei. Das System löst sie, sobald das Programm endet, auch nach einem Absturz.
 
 use std::fs::{self, File, TryLockError};

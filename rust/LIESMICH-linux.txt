@@ -1,0 +1,51 @@
+Clawd für Linux
+===============
+
+Dein kleiner Claude-Code-Kumpel für den Schreibtisch.
+Ein inoffizielles Fan-Projekt, nicht von Anthropic.
+
+
+Starten
+-------
+
+1. Öffne in diesem Ordner ein Terminal und gib ein:
+
+       ./clawd --install
+
+   Das legt Clawd in deinen Benutzerordner (~/.local/bin) und trägt ihn ins
+   Startmenü ein. Ein Passwort brauchst du dafür nicht.
+2. Starte Clawd im Startmenü. Diesen Ordner kannst du dann löschen.
+
+Nur mal ausprobieren? ./clawd ohne --install startet ihn direkt.
+
+Clawd fällt oben ins Bild und läuft unten herum. Sein Menü öffnest du mit einem
+Rechtsklick auf ihn. Unter KDE und vielen anderen Desktops gibt es dazu ein
+oranges Symbol in der Leiste, unter GNOME nur mit der Erweiterung „AppIndicator“
+(bei Ubuntu ist sie dabei).
+
+
+Gut zu wissen
+-------------
+
+- Soll er bei Claude Code mitdenken? Setze im Menü den Haken bei
+  „Bei Claude Code mitdenken“.
+- Soll er mit Linux starten? Haken bei „Beim Anmelden starten“.
+- Neue Version? Clawd im Menü beenden, in ihrem Ordner wieder
+  ./clawd --install eingeben und neu starten. Deine Einstellungen bleiben.
+- Unter Wayland sieht Clawd von anderen Programmen nur wenig. Er läuft dort
+  meistens nur unten am Rand statt auf Fenstern. Beim Anmelden kannst du oft
+  auch „X11“ oder „Xorg“ wählen, dann kann er alles.
+
+
+Loswerden
+---------
+
+1. Im Menü „Clawd beenden“ wählen.
+2. Im Terminal eingeben:
+
+       ~/.local/bin/clawd --uninstall
+
+   Das nimmt ihn auch bei Claude Code und beim Anmelden wieder heraus.
+
+
+Mehr steht in der Anleitung: https://github.com/MySquat516/clawd

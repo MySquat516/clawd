@@ -1,10 +1,19 @@
-Clawd gibt es jetzt auch **fertig für den Mac** zum Herunterladen, ohne dass du etwas selbst bauen musst. Er kann dort dasselbe wie unter Windows: herumlaufen, auf Fenster klettern, schlafen, sich werfen lassen und bei Claude Code mitdenken. Für Windows ändert sich mit dieser Version nichts.
+Clawd gibt es jetzt auch **für Linux**. Er kann dort dasselbe wie auf Mac und Windows: herumlaufen, auf Fenster klettern, schlafen, sich werfen lassen und bei Claude Code mitdenken. Für Mac und Windows ändert sich mit dieser Version nichts.
 
 **Herunterladen**
 
 - Mac mit Apple-Chip (M1 oder neuer), ab macOS 13: `Clawd-macos-arm64.zip`
 - Windows 10 und 11, fast alle PCs: `Clawd-windows-x64.zip`
 - Windows mit ARM-Prozessor (zum Beispiel Snapdragon): `Clawd-windows-arm64.zip`
+- Linux, fast alle PCs (64 Bit, x86): `Clawd-linux-x64.tar.gz`
+
+**Starten unter Linux**
+
+1. Im Ordner mit dem Download ein Terminal öffnen und eingeben: `tar -xzf Clawd-linux-x64.tar.gz`
+2. Dann: `./Clawd/clawd --install`
+3. Clawd im Startmenü starten. Ein Passwort oder weitere Pakete brauchst du nicht.
+
+Unter Wayland sehen Programme einander nicht. Clawd läuft dort meistens nur unten am Rand statt auf Fenstern. Was sonst noch anders ist, steht in der [Anleitung](https://github.com/MySquat516/clawd#linux).
 
 **Starten auf dem Mac**
 

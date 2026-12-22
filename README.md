@@ -5,7 +5,7 @@
 <h1 align="center">Clawd</h1>
 
 <p align="center">
-  <b>Dein kleiner Claude-Code-Kumpel für den Schreibtisch, auf Mac und Windows</b>
+  <b>Dein kleiner Claude-Code-Kumpel für den Schreibtisch, auf Mac, Windows und Linux</b>
 </p>
 
 <p align="center">
@@ -18,6 +18,7 @@
   <img src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&amp;logoColor=white" alt="macOS 13 oder neuer">
   <img src="https://img.shields.io/badge/Apple--Chip-M1%2B-000000" alt="Mac mit Apple-Chip">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4" alt="Windows 10 oder 11">
+  <img src="https://img.shields.io/badge/Linux-64%20Bit-F5C211?logo=linux&amp;logoColor=black" alt="Linux, 64 Bit">
   <a href="LICENSE"><img src="https://img.shields.io/badge/Lizenz-MIT-D97757" alt="Lizenz: MIT"></a>
 </p>
 
@@ -55,6 +56,7 @@
 | Mac mit Apple-Chip (M1 oder neuer), ab macOS 13 | [Clawd-macos-arm64.zip](https://github.com/MySquat516/clawd/releases/latest/download/Clawd-macos-arm64.zip) |
 | Windows 10 oder 11, fast alle PCs | [Clawd-windows-x64.zip](https://github.com/MySquat516/clawd/releases/latest/download/Clawd-windows-x64.zip) |
 | Windows mit ARM-Prozessor (zum Beispiel Snapdragon) | [Clawd-windows-arm64.zip](https://github.com/MySquat516/clawd/releases/latest/download/Clawd-windows-arm64.zip) |
+| Linux, fast alle PCs (64 Bit, x86) | [Clawd-linux-x64.tar.gz](https://github.com/MySquat516/clawd/releases/latest/download/Clawd-linux-x64.tar.gz) |
 
 ### Mac
 
@@ -77,11 +79,42 @@
 Fehlt der Knopf *Trotzdem ausführen*, ist in Windows 11 die *Intelligente App-Steuerung* an. Sie kennt
 keine Ausnahme für einzelne Programme. Solange sie an ist, läuft Clawd auf diesem PC nicht.
 
+### Linux
+
+Öffne ein Terminal in dem Ordner, in dem der Download liegt, und gib ein:
+
+```bash
+tar -xzf Clawd-linux-x64.tar.gz
+./Clawd/clawd --install
+```
+
+Danach steht Clawd im Startmenü und startet von dort. Er liegt in deinem Benutzerordner unter
+`~/.local/bin`, ein Passwort brauchst du nicht. Den entpackten Ordner kannst du löschen. Clawd ist eine
+einzige Datei und braucht nichts Weiteres, egal welche Distribution du benutzt.
+
+<details>
+<summary><b>Was unter Wayland anders ist</b></summary>
+<br>
+
+Viele Linux-Desktops laufen heute mit Wayland. Dort dürfen Programme absichtlich nicht sehen, was andere
+Programme machen. Clawd läuft über XWayland, das fast überall dabei ist, und kann ein paar Dinge nicht:
+
+- Er läuft unten am Bildschirmrand, aber nur auf den Fenstern älterer Programme (X11).
+- Er schaut dem Mauszeiger nur hinterher, wenn der über ihm oder über so einem Fenster ist.
+- Er versteckt sich nicht vor jedem Video oder Spiel im Vollbild.
+- Dass du weg bist und er ein Nickerchen machen kann, merkt er nur unter GNOME.
+
+Auf manchen Systemen kannst du beim Anmelden statt Wayland „X11“ oder „Xorg“ wählen. Dann kann er alles.
+
+</details>
+
 ### Nach dem Start
 
 Clawd fällt oben ins Bild und landet unten am Bildschirmrand. Dazu gehört ein kleines oranges Symbol:
 auf dem Mac oben in der Menüleiste, unter Windows neben der Uhr. Siehst du es dort nicht, steckt es
-hinter dem kleinen Pfeil **^** und lässt sich von da auf die Taskleiste ziehen.
+hinter dem kleinen Pfeil **^** und lässt sich von da auf die Taskleiste ziehen. Unter Linux steht es in
+der Leiste mit den anderen Symbolen, bei GNOME nur mit der Erweiterung *AppIndicator* (Ubuntu hat sie
+schon). Ohne Symbol öffnest du das Menü mit einem Rechtsklick auf Clawd.
 
 In seinem Menü schaltest du zwei Dinge ein, wenn du sie haben möchtest:
 
@@ -91,7 +124,8 @@ In seinem Menü schaltest du zwei Dinge ein, wenn du sie haben möchtest:
 ### Neue Version
 
 Clawd im Menü beenden, die alte `Clawd.app` oder `Clawd.exe` durch die neue ersetzen und wieder starten.
-Deine Einstellungen bleiben. Auf dem Mac brauchst du dabei noch einmal *Dennoch öffnen*.
+Deine Einstellungen bleiben. Auf dem Mac brauchst du dabei noch einmal *Dennoch öffnen*. Unter Linux gibst
+du nach dem Beenden dieselben zwei Zeilen ein wie beim ersten Mal.
 
 <details>
 <summary><b>Du hast Clawd früher selbst mit <code>build.sh</code> gebaut?</b></summary>
@@ -175,10 +209,15 @@ nichts und bremsen Claude nicht.
 
 ## Entfernen
 
+Auf Mac und Windows:
+
 1. Im Menü die Haken bei *Bei Claude Code mitdenken* und *Beim Anmelden starten* wegnehmen und Clawd
    beenden.
 2. Auf dem Mac `Clawd.app` aus den Programmen in den Papierkorb ziehen, unter Windows den Ordner mit
    `Clawd.exe` löschen.
+
+Unter Linux beendest du Clawd im Menü und gibst im Terminal `~/.local/bin/clawd --uninstall` ein. Das
+erledigt alles auf einmal, auch die Einstellungen.
 
 Soll gar nichts übrig bleiben, lösch auch seine Einstellungen und die Sicherung im Ordner `.claude`:
 
@@ -190,8 +229,8 @@ Soll gar nichts übrig bleiben, lösch auch seine Einstellungen und die Sicherun
 
 Clawd ist in Rust geschrieben, der Code liegt im Ordner [`rust`](rust). Du brauchst
 [Rust](https://rustup.rs), auf dem Mac dazu die *Xcode Command Line Tools* (`xcode-select --install`) und
-unter Windows die *Visual Studio Build Tools* mit C++. Die ZIP-Dateien zum Herunterladen baut GitHub
-automatisch aus genau diesem Code.
+unter Windows die *Visual Studio Build Tools* mit C++. Unter Linux genügt Rust; für die Tests kommen `xvfb`
+und `dbus` dazu. Die Dateien zum Herunterladen baut GitHub automatisch aus genau diesem Code.
 
 | Befehl im Ordner `rust` | Was er tut |
 | --- | --- |
@@ -202,6 +241,7 @@ automatisch aus genau diesem Code.
 | `cargo run --release -- --render-sheet posen.png` | zeichnet alle Posen in ein Bild |
 | `./pack.sh` | packt auf dem Mac nach `cargo build --release` die ZIP-Datei |
 | `powershell -ExecutionPolicy Bypass -File pack.ps1` | dasselbe unter Windows |
+| `./pack-linux.sh` | dasselbe unter Linux; wie man dafür baut, steht oben in der Datei |
 
 Die erste Mac-App steckt in einer einzigen Swift-Datei, [`Clawd.swift`](Clawd.swift). Sie ist das Vorbild
 für alles hier und lässt sich weiter bauen: `./build.sh --install` legt sie in die Programme und startet sie.

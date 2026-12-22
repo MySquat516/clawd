@@ -1,5 +1,5 @@
-# Baut und prüft die Rust-Version von Clawd auf macOS, Windows und Linux und packt die ZIP-Dateien für
-# Windows und Mac. Ist alles grün und die Version aus Cargo.toml noch nicht veröffentlicht, liegen genau diese
+# Baut und prüft die Rust-Version von Clawd auf macOS, Windows und Linux und packt die Dateien zum
+# Herunterladen. Ist alles grün und die Version aus Cargo.toml noch nicht veröffentlicht, liegen genau diese
 # Dateien danach in einem Release-Entwurf. Veröffentlicht wird er von Hand, dabei entsteht auch der Tag.
 name: Rust
 
@@ -32,6 +32,7 @@ jobs:
           - os: windows-11-arm
             zip: Clawd-windows-arm64
           - os: ubuntu-latest
+            zip: Clawd-linux-x64
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -40,6 +41,10 @@ jobs:
       - uses: actions/checkout@v5
       - name: Rust einrichten
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      # Die Tests bedienen Clawd auf einem eigenen, unsichtbaren Bildschirm.
+      - name: Bildschirm für die Tests (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb xauth dbus
       - name: Tests
         run: cargo test --locked
       - name: Clippy
@@ -146,12 +151,56 @@ jobs:
           if grep geheim "$log"; then exit 1; fi
           "$app/Contents/MacOS/Clawd" --claude-hooks aus
           if grep Clawd ~/.claude/settings.json; then exit 1; fi
-      - name: ZIP-Datei bereitstellen
+      - name: Archiv packen (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked --target x86_64-unknown-linux-musl
+          ./pack-linux.sh
+      - name: Die Prüfung beim Packen schlägt an (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          # Gewöhnlich gebaut braucht Clawd die C-Bibliothek dieses Rechners.
+          if message=$(./pack-linux.sh target/release/clawd 2>&1); then message='keine Meldung'; fi
+          echo "$message"
+          grep -q 'libc.so' <<<"$message"
+      # So wie in der Anleitung: entpacken, einrichten, aus dem Benutzerordner starten.
+      - name: Clawd aus dem Archiv einrichten und starten (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          dir="$RUNNER_TEMP/Clawd (1)"
+          mkdir "$dir"
+          tar -xzf target/pack/Clawd-linux-x64.tar.gz -C "$dir"
+          find "$dir" -type f -printf '%10s  %P\n'
+          "$dir/Clawd/clawd" --install
+          rm -r "$dir"
+          clawd="$HOME/.local/bin/clawd"
+          grep "$clawd" ~/.local/share/applications/clawd.desktop
+          xvfb-run -a dbus-run-session -- "$clawd" --selftest
+          "$clawd" --claude-hooks an
+          hook=$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' ~/.claude/settings.json)
+          export clawd hook log="$RUNNER_TEMP/lauf.txt"
+          xvfb-run -a dbus-run-session -- bash -c '
+            "$clawd" --probe 10 --debug > "$log" & run=$!
+            sleep 4
+            echo "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"probe\",\"prompt\":\"geheim\"}" | sh -c "$hook"
+            sleep 1
+            "$clawd" --debug
+            wait $run'
+          cat "$log"
+          grep -q 'Nachricht: {"kind":"prompt","session":"probe"}' "$log"
+          grep -q 'claude: prompt → working true' "$log"
+          grep -q 'Nachricht: call' "$log"
+          if grep geheim "$log"; then exit 1; fi
+          "$clawd" --uninstall
+          if grep -r clawd ~/.claude/settings.json ~/.config/clawd ~/.config/autostart ~/.local; then exit 1; fi
+      - name: Download bereitstellen
         if: matrix.zip
         uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.zip }}
-          path: rust/target/pack/${{ matrix.zip }}.zip
+          path: rust/target/pack/${{ matrix.zip }}.*
           if-no-files-found: error
           compression-level: 0
 
@@ -216,7 +265,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
-      - name: ZIP-Dateien holen
+      - name: Downloads holen
         uses: actions/download-artifact@v8
         with:
           pattern: Clawd-*
@@ -228,12 +277,12 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml | head -n 1)
           tag="v$version"
-          sha256sum zip/Clawd-windows-x64.zip zip/Clawd-windows-arm64.zip zip/Clawd-macos-arm64.zip
+          sha256sum zip/Clawd-{windows-x64.zip,windows-arm64.zip,macos-arm64.zip,linux-x64.tar.gz}
           about=(--draft --target "$GITHUB_SHA" --title "Clawd $version" --notes-file rust/RELEASE.md)
           case "$(gh release view "$tag" --json isDraft --jq .isDraft || echo keins)" in
-            keins) gh release create "$tag" zip/*.zip "${about[@]}" ;;
+            keins) gh release create "$tag" zip/Clawd-* "${about[@]}" ;;
             true)  gh release edit "$tag" "${about[@]}"
-                   gh release upload "$tag" zip/*.zip --clobber ;;
+                   gh release upload "$tag" zip/Clawd-* --clobber ;;
             false) echo "$tag ist schon veröffentlicht. Für ein neues Release die Version in Cargo.toml erhöhen." ;;
             *)     echo "Unerwartete Antwort von GitHub."; exit 1 ;;
           esac
