@@ -101,7 +101,7 @@ impl Canvas {
     /// Füllt eine Form in Pixeln mit einem Verlauf von ihrer Oberkante bis zu ihrer Unterkante.
     pub fn fill_path_down(&mut self, path: &sk::Path, top: Rgba, bottom: Rgba) {
         let stop = |at, c: Rgba| sk::GradientStop::new(at, sk::Color::from_rgba8(c.r, c.g, c.b, c.a));
-        let (from, to) = (sk::Point::from_xy(0.0, path.bounds().top()), sk::Point::from_xy(0.0, path.bounds().bottom()));
+        let [from, to] = [path.bounds().top(), path.bounds().bottom()].map(|y| sk::Point::from_xy(0.0, y));
         let stops = vec![stop(0.0, top), stop(1.0, bottom)];
         let shader = sk::LinearGradient::new(from, to, stops, sk::SpreadMode::Pad, sk::Transform::identity());
         if let (Some(shader), Some(mut pixmap)) = (shader, self.pixmap()) {
