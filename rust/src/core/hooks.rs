@@ -7,6 +7,7 @@
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -200,6 +201,32 @@ pub fn installed_events(root: &Value) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// Die Clawd-Programme, die in den Einträgen für die Shell stehen, jedes einmal und sortiert. Auf dem Mac
+/// kann das eine andere Fassung von Clawd sein, die noch da ist und ihre Einträge behalten soll.
+pub fn shell_programs(root: &Value) -> Vec<String> {
+    let program = |entry: &Value| {
+        let rest = entry.get("command")?.as_str()?.strip_prefix("if [ -x '")?;
+        Some(rest.split_once("' ]; then '")?.0.to_string())
+    };
+    let groups = root.get("hooks").and_then(Value::as_object).into_iter().flat_map(|hooks| hooks.values());
+    let entries = groups
+        .flat_map(|groups| groups.as_array().into_iter().flatten())
+        .flat_map(|group| group.get("hooks").and_then(Value::as_array).into_iter().flatten());
+    let programs: BTreeSet<String> = entries.filter(|e| is_ours(e)).filter_map(program).collect();
+    programs.into_iter().collect()
+}
+
+/// Liegt Clawd an einem Ort, den man eintragen darf? Eine geladene App, die nie bewegt wurde, startet macOS
+/// aus einem Ordner mit zufälligem Namen, den es beim nächsten Mal nicht mehr gibt.
+pub fn fixed_place(exe: &str) -> Result<(), String> {
+    if exe.contains("/AppTranslocation/") {
+        return Err("Clawd liegt noch dort, wohin er heruntergeladen wurde. Beende ihn, zieh Clawd im Finder in \
+                    den Ordner „Programme“ und starte ihn von dort. Dann geht es."
+            .to_string());
+    }
+    Ok(())
 }
 
 /// JSON wie in Claude Codes Einstellungen: 4 Leerzeichen, `"key": value`, Zeilenende am Schluss.
@@ -596,5 +623,31 @@ mod tests {
         let settings = dir.join("settings.json");
         set_installed(&settings, false, &command()).unwrap();
         assert!(!settings.exists());
+    }
+
+    #[test]
+    fn shell_programs_name_the_called_clawds() {
+        let with = |exe: &str| edited_settings(&json!({}), true, &unix_command(exe).unwrap().entry());
+        assert_eq!(shell_programs(&with(EXE)), [EXE]);
+        let spaces = "/Users/ich/Meine Apps/Clawd.app/Contents/MacOS/Clawd";
+        assert_eq!(shell_programs(&with(spaces)), [spaces], "Leerzeichen im Pfad");
+
+        let mut mixed = with(EXE);
+        mixed["hooks"]["Stop"] = with(spaces)["hooks"]["Stop"].clone();
+        assert_eq!(shell_programs(&mixed), [EXE, spaces], "jedes einmal, sortiert");
+
+        assert!(shell_programs(&original()).is_empty(), "fremde Befehle zählen nicht");
+        assert!(shell_programs(&json!({})).is_empty());
+        assert!(shell_programs(&edited_settings(&json!({}), true, &windows())).is_empty(), "Exec-Form");
+    }
+
+    #[test]
+    fn a_random_folder_is_no_fixed_place() {
+        // So startet macOS eine App, die noch da liegt, wohin der Browser sie geladen hat.
+        let random = "/private/var/folders/ab/T/AppTranslocation/0-1-2/d/Clawd.app/Contents/MacOS/Clawd";
+        assert!(fixed_place(random).unwrap_err().contains("Programme"));
+        for good in [EXE, "/Volumes/Clawd/Clawd.app/Contents/MacOS/Clawd", "/opt/clawd"] {
+            assert_eq!(fixed_place(good), Ok(()), "{good}");
+        }
     }
 }
