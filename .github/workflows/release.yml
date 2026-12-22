@@ -1,0 +1,55 @@
+# Macht aus einem Versions-Tag (zum Beispiel v1.0.0) einen Release-Entwurf mit den ZIP-Dateien für Windows.
+# Vorher läuft die ganze Prüfung aus rust.yml, und genau die dort gestarteten Dateien kommen ins Release.
+# Veröffentlicht wird der Entwurf von Hand, nach einer Probe auf einem echten PC.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Tag passt zur Version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml | head -n 1)
+          echo "Tag $GITHUB_REF_NAME, Programm $version"
+          test "$GITHUB_REF_NAME" = "v$version"
+
+  build:
+    name: Bauen und prüfen
+    needs: version
+    uses: ./.github/workflows/rust.yml
+
+  draft:
+    name: Entwurf anlegen
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: ZIP-Dateien holen
+        uses: actions/download-artifact@v8
+        with:
+          pattern: Clawd-windows-*
+          path: zip
+          merge-multiple: true
+      - name: Entwurf anlegen oder erneuern
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l zip
+          sha256sum zip/Clawd-windows-x64.zip zip/Clawd-windows-arm64.zip
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft || echo keins)
+          case "$draft" in
+            keins) gh release create "$TAG" zip/*.zip --verify-tag --draft --title "Clawd ${TAG#v}" --notes-file rust/RELEASE.md ;;
+            true)  gh release upload "$TAG" zip/*.zip --clobber ;;
+            *)     echo "$TAG ist schon veröffentlicht. Für Änderungen eine neue Version nehmen."; exit 1 ;;
+          esac
