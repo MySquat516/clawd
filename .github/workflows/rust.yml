@@ -1,9 +1,10 @@
-# Baut und prüft die Rust-Version von Clawd auf macOS, Windows und Linux.
+# Baut und prüft die Rust-Version von Clawd auf macOS, Windows und Linux und packt die ZIP-Dateien für
+# Windows. release.yml ruft diesen Ablauf für jede neue Version auf und nimmt genau diese Dateien.
 name: Rust
 
 on:
   push:
-    branches: [rust]
+    branches: [main, rust]
     paths:
       - "rust/**"
       - ".github/workflows/rust.yml"
@@ -12,6 +13,10 @@ on:
       - "rust/**"
       - ".github/workflows/rust.yml"
   workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -19,7 +24,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        include:
+          - os: macos-latest
+          - os: windows-latest
+            zip: Clawd-windows-x64
+          - os: windows-11-arm
+            zip: Clawd-windows-arm64
+          - os: ubuntu-latest
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -42,6 +53,53 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 5
         run: cargo run --release --locked -- --selftest --debug
+      - name: Lizenzhinweise vollständig
+        if: runner.os == 'Linux'
+        run: cargo run --locked --example lizenzen -- --check
+      # Windows PowerShell, weil sie auf jedem PC da ist.
+      - name: ZIP-Datei packen
+        if: matrix.zip
+        shell: powershell
+        run: .\pack.ps1
+      - name: Die Prüfung beim Packen schlägt an
+        if: matrix.zip
+        shell: powershell
+        run: |
+          # Ein Programm ohne eingebaute C-Laufzeit, wie Clawd.exe es ohne .cargo/config.toml wäre.
+          Set-Content "$env:RUNNER_TEMP\probe.rs" 'fn main() {}'
+          rustc "$env:RUNNER_TEMP\probe.rs" -C target-feature=-crt-static -o "$env:RUNNER_TEMP\probe.exe"
+          try { .\pack.ps1 -Exe "$env:RUNNER_TEMP\probe.exe"; $message = 'keine Meldung' } catch { $message = "$_" }
+          Write-Host $message
+          if ($message -notmatch 'Visual C\+\+') { throw 'pack.ps1 hat die fehlende Laufzeit nicht bemerkt.' }
+      # So wie jemand, der die Datei zum zweiten Mal herunterlädt und entpackt.
+      - name: Clawd aus der ZIP-Datei starten
+        if: matrix.zip
+        timeout-minutes: 5
+        shell: powershell
+        run: |
+          $dir = "$env:RUNNER_TEMP\${{ matrix.zip }} (1)"
+          Expand-Archive "target\pack\${{ matrix.zip }}.zip" $dir
+          Get-ChildItem $dir -Recurse -File | ForEach-Object { '{0,10:N0}  {1}' -f $_.Length, $_.FullName.Substring($dir.Length + 1) }
+          function Clawd([string]$arguments) {
+            $run = Start-Process "$dir\Clawd.exe" $arguments -Wait -PassThru -NoNewWindow `
+              -RedirectStandardOutput "$env:RUNNER_TEMP\aus.txt" -RedirectStandardError "$env:RUNNER_TEMP\fehler.txt"
+            Get-Content "$env:RUNNER_TEMP\aus.txt", "$env:RUNNER_TEMP\fehler.txt" -Encoding UTF8 | Write-Host
+            if ($run.ExitCode -ne 0) { throw "Clawd.exe $arguments endet mit Code $($run.ExitCode)." }
+          }
+          Clawd '--version'
+          Clawd '--selftest'
+          Clawd '--claude-hooks an'
+          $settings = Get-Content "$env:USERPROFILE\.claude\settings.json" -Raw
+          if (-not $settings.Contains('${{ matrix.zip }} (1)\\Clawd.exe')) { throw 'Clawd steht nicht in den Einstellungen.' }
+          Clawd '--claude-hooks aus'
+      - name: ZIP-Datei bereitstellen
+        if: matrix.zip
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.zip }}
+          path: rust/target/pack/${{ matrix.zip }}.zip
+          if-no-files-found: error
+          compression-level: 0
 
   sheet:
     # Zeichnet den Posenbogen mit der Mac-App und mit der Rust-Version, zum Vergleich nebeneinander.
