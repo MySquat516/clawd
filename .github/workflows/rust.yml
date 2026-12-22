@@ -1,5 +1,6 @@
 # Baut und prüft die Rust-Version von Clawd auf macOS, Windows und Linux und packt die ZIP-Dateien für
-# Windows. release.yml ruft diesen Ablauf für jede neue Version auf und nimmt genau diese Dateien.
+# Windows. Ist alles grün und die Version aus Cargo.toml noch nicht veröffentlicht, liegen genau diese
+# Dateien danach in einem Release-Entwurf. Veröffentlicht wird er von Hand, dabei entsteht auch der Tag.
 name: Rust
 
 on:
@@ -13,7 +14,6 @@ on:
       - "rust/**"
       - ".github/workflows/rust.yml"
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -129,3 +129,35 @@ jobs:
           echo "::group::bogen-mac.png (Base64)"
           base64 -i bogen-mac.png | fold -w 120
           echo "::endgroup::"
+
+  draft:
+    name: Release-Entwurf
+    if: github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-latest
+    concurrency: release-entwurf
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: ZIP-Dateien holen
+        uses: actions/download-artifact@v8
+        with:
+          pattern: Clawd-windows-*
+          path: zip
+          merge-multiple: true
+      - name: Entwurf anlegen oder erneuern
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml | head -n 1)
+          tag="v$version"
+          sha256sum zip/Clawd-windows-x64.zip zip/Clawd-windows-arm64.zip
+          about=(--draft --target "$GITHUB_SHA" --title "Clawd $version" --notes-file rust/RELEASE.md)
+          case "$(gh release view "$tag" --json isDraft --jq .isDraft || echo keins)" in
+            keins) gh release create "$tag" zip/*.zip "${about[@]}" ;;
+            true)  gh release edit "$tag" "${about[@]}"
+                   gh release upload "$tag" zip/*.zip --clobber ;;
+            false) echo "$tag ist schon veröffentlicht. Für ein neues Release die Version in Cargo.toml erhöhen." ;;
+            *)     echo "Unerwartete Antwort von GitHub."; exit 1 ;;
+          esac
