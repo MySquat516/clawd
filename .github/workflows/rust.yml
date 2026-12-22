@@ -1,5 +1,5 @@
 # Baut und prüft die Rust-Version von Clawd auf macOS, Windows und Linux und packt die ZIP-Dateien für
-# Windows. Ist alles grün und die Version aus Cargo.toml noch nicht veröffentlicht, liegen genau diese
+# Windows und Mac. Ist alles grün und die Version aus Cargo.toml noch nicht veröffentlicht, liegen genau diese
 # Dateien danach in einem Release-Entwurf. Veröffentlicht wird er von Hand, dabei entsteht auch der Tag.
 name: Rust
 
@@ -26,6 +26,7 @@ jobs:
       matrix:
         include:
           - os: macos-latest
+            zip: Clawd-macos-arm64
           - os: windows-latest
             zip: Clawd-windows-x64
           - os: windows-11-arm
@@ -58,11 +59,11 @@ jobs:
         run: cargo run --locked --example lizenzen -- --check
       # Windows PowerShell, weil sie auf jedem PC da ist.
       - name: ZIP-Datei packen
-        if: matrix.zip
+        if: runner.os == 'Windows'
         shell: powershell
         run: .\pack.ps1
       - name: Die Prüfung beim Packen schlägt an
-        if: matrix.zip
+        if: runner.os == 'Windows'
         shell: powershell
         run: |
           # Ein Programm ohne eingebaute C-Laufzeit, wie Clawd.exe es ohne .cargo/config.toml wäre.
@@ -73,7 +74,7 @@ jobs:
           if ($message -notmatch 'Visual C\+\+') { throw 'pack.ps1 hat die fehlende Laufzeit nicht bemerkt.' }
       # So wie jemand, der die Datei zum zweiten Mal herunterlädt und entpackt.
       - name: Clawd aus der ZIP-Datei starten
-        if: matrix.zip
+        if: runner.os == 'Windows'
         timeout-minutes: 5
         shell: powershell
         run: |
@@ -92,6 +93,59 @@ jobs:
           $settings = Get-Content "$env:USERPROFILE\.claude\settings.json" -Raw
           if (-not $settings.Contains('${{ matrix.zip }} (1)\\Clawd.exe')) { throw 'Clawd steht nicht in den Einstellungen.' }
           Clawd '--claude-hooks aus'
+      - name: ZIP-Datei packen (Mac)
+        if: runner.os == 'macOS'
+        run: ./pack.sh
+      - name: Die Prüfung beim Packen schlägt an (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          # Ein Programm, das eine Bibliothek braucht, die nur auf dem Mac hier liegt.
+          cd "$RUNNER_TEMP"
+          echo 'int fremd(void) { return 0; }' > fremd.c
+          echo 'int fremd(void); int main(void) { return fremd(); }' > probe.c
+          clang -dynamiclib fremd.c -o libfremd.dylib -install_name /opt/fremd/libfremd.dylib
+          clang probe.c -L. -lfremd -o probe
+          if message=$("$GITHUB_WORKSPACE/rust/pack.sh" "$RUNNER_TEMP/probe" 2>&1); then message='keine Meldung'; fi
+          echo "$message"
+          grep -q /opt/fremd/libfremd.dylib <<<"$message"
+      # So wie jemand, der die Datei zum zweiten Mal herunterlädt und entpackt.
+      - name: Clawd aus der ZIP-Datei starten (Mac)
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: |
+          dir="$RUNNER_TEMP/Clawd (1)"
+          mkdir "$dir"
+          ditto -x -k target/pack/Clawd-macos-arm64.zip "$dir"
+          find "$dir" -type f
+          codesign --verify --strict --verbose=2 "$dir/Clawd.app"
+          clawd="$dir/Clawd.app/Contents/MacOS/Clawd"
+          "$clawd" --version
+          "$clawd" --selftest
+          "$clawd" --claude-hooks an
+          grep -q 'Clawd (1)/Clawd.app/Contents/MacOS/Clawd' ~/.claude/settings.json
+      - name: Nachrichten kommen bei Clawd an (Mac)
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: |
+          app="$RUNNER_TEMP/Clawd (1)/Clawd.app"
+          log="$RUNNER_TEMP/lauf.txt"
+          # Gestartet wie mit einem Doppelklick. Der Befehl ist der, den Claude Code aufruft.
+          hook=$(jq -r '.hooks.UserPromptSubmit[0].hooks[0].command' ~/.claude/settings.json)
+          open -W --stdout "$log" --stderr "$log" "$app" --args --probe 16 --debug & run=$!
+          sleep 6
+          echo '{"hook_event_name":"UserPromptSubmit","session_id":"probe","prompt":"geheim"}' | sh -c "$hook"
+          sleep 2
+          "$app/Contents/MacOS/Clawd" --debug
+          sleep 2
+          open "$app"
+          wait $run
+          cat "$log"
+          grep -q 'Nachricht: {"kind":"prompt","session":"probe"}' "$log"
+          grep -q 'claude: prompt → working true' "$log"
+          test "$(grep -c 'Nachricht: call' "$log")" = 2  # ein zweiter Start und ein Doppelklick
+          if grep geheim "$log"; then exit 1; fi
+          "$app/Contents/MacOS/Clawd" --claude-hooks aus
+          if grep Clawd ~/.claude/settings.json; then exit 1; fi
       - name: ZIP-Datei bereitstellen
         if: matrix.zip
         uses: actions/upload-artifact@v6
@@ -116,6 +170,21 @@ jobs:
       - name: Bogen der Rust-Version
         working-directory: rust
         run: cargo run --release --locked -- --render-sheet ../bogen-rust.png
+      # Neben der Rust-Version kann noch die Swift-App installiert sein, mit ihren Einträgen bei Claude Code.
+      - name: Die Einträge der Swift-App erreichen auch die Rust-Version
+        run: |
+          log="$RUNNER_TEMP/lauf.txt"
+          rust/target/release/clawd --probe 8 --debug > "$log" & run=$!
+          sleep 4
+          echo '{"hook_event_name":"PreToolUse","session_id":"alt","tool_name":"Read"}' | ./clawd-mac --hook
+          wait $run
+          cat "$log"
+          grep -q 'Nachricht: {"kind":"toolStart","session":"alt","tool":"Read"}' "$log"
+      - name: Symbol der Mac-App und der Rust-Version
+        run: |
+          ./clawd-mac --render-iconset symbol-mac.iconset
+          rust/target/release/clawd --render-icns symbol-rust.icns
+          iconutil -c iconset symbol-rust.icns -o symbol-rust.iconset
       - name: Bögen hochladen
         uses: actions/upload-artifact@v6
         with:
@@ -123,12 +192,19 @@ jobs:
           path: |
             bogen-mac.png
             bogen-rust.png
+            symbol-mac.iconset
+            symbol-rust.iconset
       # Der Abgleich in der Cloud kann Artefakte nicht laden, das Protokoll aber schon.
       - name: Bogen der Mac-App als Text ins Protokoll
         run: |
           echo "::group::bogen-mac.png (Base64)"
           base64 -i bogen-mac.png | fold -w 120
           echo "::endgroup::"
+          for size in 32x32 512x512; do
+            echo "::group::symbol-mac-$size.png (Base64)"
+            base64 -i symbol-mac.iconset/icon_$size.png | fold -w 120
+            echo "::endgroup::"
+          done
 
   draft:
     name: Release-Entwurf
@@ -143,7 +219,7 @@ jobs:
       - name: ZIP-Dateien holen
         uses: actions/download-artifact@v8
         with:
-          pattern: Clawd-windows-*
+          pattern: Clawd-*
           path: zip
           merge-multiple: true
       - name: Entwurf anlegen oder erneuern
@@ -152,7 +228,7 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml | head -n 1)
           tag="v$version"
-          sha256sum zip/Clawd-windows-x64.zip zip/Clawd-windows-arm64.zip
+          sha256sum zip/Clawd-windows-x64.zip zip/Clawd-windows-arm64.zip zip/Clawd-macos-arm64.zip
           about=(--draft --target "$GITHUB_SHA" --title "Clawd $version" --notes-file rust/RELEASE.md)
           case "$(gh release view "$tag" --json isDraft --jq .isDraft || echo keins)" in
             keins) gh release create "$tag" zip/*.zip "${about[@]}" ;;

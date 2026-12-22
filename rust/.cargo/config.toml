@@ -2,3 +2,7 @@
 # Redistributable“, die nicht auf jedem PC installiert ist.
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# Auf dem Mac läuft Clawd ab macOS 13.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.0"

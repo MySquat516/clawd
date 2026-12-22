@@ -1,15 +1,17 @@
-//! Schreibt `LIZENZEN.txt`: die Lizenztexte aller Bausteine, die in Clawd.exe stecken, und der Schrift.
-//! Die ZIP-Datei für Windows legt sie bei, denn das verlangen die Lizenzen.
+//! Schreibt `LIZENZEN.txt`: die Lizenztexte aller Bausteine, die in Clawd stecken, und der Schrift.
+//! Die ZIP-Dateien für Windows und Mac legen sie bei, denn das verlangen die Lizenzen.
 //!
 //! `cargo run --example lizenzen` schreibt die Datei neu, mit `-- --check` prüft es nur, ob sie stimmt.
-//! Die Lizenzen der Standardbibliothek von Rust legt `pack.ps1` aus der benutzten Rust-Version dazu.
+//! Die Lizenzen der Standardbibliothek von Rust legen `pack.ps1` und `pack.sh` aus der benutzten Rust-Version dazu.
 
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-const TARGETS: [&str; 2] = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"];
+const TARGETS: [&str; 3] = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc", "aarch64-apple-darwin"];
+/// Die Bausteine von hier bringen ihren Lizenztext nicht mit; er liegt in `assets/licenses/objc2.txt`.
+const OBJC2: &str = "https://github.com/madsmtm/objc2";
 const LINE: &str = "------------------------------------------------------------------------------";
 
 fn main() -> ExitCode {
@@ -39,13 +41,16 @@ fn main() -> ExitCode {
 fn text(root: &Path) -> Result<String, String> {
     // Lizenztext → die Bausteine, die ihn mitbringen; viele teilen sich denselben.
     let mut licenses: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).map_err(|e| format!("{file}: {e}"));
+    let objc2 = tidy(&read("assets/licenses/objc2.txt")?);
     for target in TARGETS {
-        for (name, dir) in crates(root, target)? {
-            let license = license_text(Path::new(&dir)).ok_or(format!("Kein Lizenztext für {name} in {dir}"))?;
+        for (name, dir, home) in crates(root, target)? {
+            let license = license_text(Path::new(&dir)).or_else(|| (home == OBJC2).then(|| objc2.clone()));
+            let license = license.ok_or(format!("Kein Lizenztext für {name} in {dir}"))?;
             licenses.entry(license).or_default().insert(name);
         }
     }
-    let font = std::fs::read_to_string(root.join("assets/fonts/OFL.txt")).map_err(|e| format!("OFL.txt: {e}"))?;
+    let font = read("assets/fonts/OFL.txt")?;
 
     let mut sections: Vec<(String, String)> = licenses
         .into_iter()
@@ -55,7 +60,8 @@ fn text(root: &Path) -> Result<String, String> {
     sections.insert(0, ("JetBrains Mono (die Schrift in den Sprechblasen)".into(), tidy(&font)));
     let mut out = String::from(
         "Clawd selbst steht unter der MIT-Lizenz (siehe Clawd.txt).\n\
-         In Clawd.exe stecken außerdem diese freien Bausteine. Danke an alle, die sie geschrieben haben!\n\
+         In Clawd stecken außerdem diese freien Bausteine, die mit „objc2“ im Namen, block2 und dispatch2\n\
+         nur auf dem Mac. Danke an alle, die sie geschrieben haben!\n\
          Die Lizenzen der Standardbibliothek von Rust liegen im Ordner Rust.\n",
     );
     for (names, license) in sections {
@@ -64,9 +70,9 @@ fn text(root: &Path) -> Result<String, String> {
     Ok(out)
 }
 
-/// Name mit Version und Ordner aller Bausteine, die für `target` ins Programm kommen. Makros (`serde_derive`
+/// Name mit Version, Ordner und Heimat aller Bausteine, die für `target` ins Programm kommen. Makros (`serde_derive`
 /// und was sie brauchen) laufen nur beim Bauen und zählen nicht.
-fn crates(root: &Path, target: &str) -> Result<Vec<(String, String)>, String> {
+fn crates(root: &Path, target: &str) -> Result<Vec<(String, String, String)>, String> {
     let output = Command::new(env!("CARGO"))
         .args(["metadata", "--format-version", "1", "--locked", "--filter-platform", target])
         .current_dir(root)
@@ -102,7 +108,8 @@ fn crates(root: &Path, target: &str) -> Result<Vec<(String, String)>, String> {
     let found = seen.iter().map(|id| {
         let p = &packages[id];
         let dir = Path::new(p["manifest_path"].as_str()?).parent()?;
-        Some((format!("{} {}", p["name"].as_str()?, p["version"].as_str()?), dir.display().to_string()))
+        let name = format!("{} {}", p["name"].as_str()?, p["version"].as_str()?);
+        Some((name, dir.display().to_string(), string(&p["repository"])))
     });
     found.collect::<Option<_>>().ok_or_else(|| "cargo metadata: unerwarteter Aufbau".into())
 }
