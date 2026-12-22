@@ -44,7 +44,8 @@ fn work_areas(x11: &X11, name: &str) -> Vec<PixelRect> {
 
 /// Je vier Zahlen sind x, y, Breite und Höhe.
 fn rects(numbers: &[u32]) -> Vec<PixelRect> {
-    numbers.chunks_exact(4).map(|n| PixelRect { x: n[0] as i32, y: n[1] as i32, w: n[2], h: n[3] }).collect()
+    let rect = |&[x, y, w, h]: &[u32; 4]| PixelRect { x: x as i32, y: y as i32, w, h };
+    numbers.as_chunks().0.iter().map(rect).collect()
 }
 
 /// Alle Bildschirme in Pixeln, der Hauptbildschirm zuerst, gespiegelte nur einmal.

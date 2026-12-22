@@ -86,7 +86,7 @@ impl ksni::Tray for Item {
 /// Deckkraft, Rot, Grün, Blau, nicht vormultipliziert.
 fn pixmap(canvas: &Canvas) -> Icon {
     let mut data = canvas.straight();
-    data.chunks_exact_mut(4).for_each(|p| p.rotate_right(1));
+    data.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.rotate_right(1));
     Icon { width: canvas.width as i32, height: canvas.height as i32, data }
 }
 

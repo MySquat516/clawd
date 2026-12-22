@@ -161,11 +161,11 @@ fn rows_per_request(limit: usize, row: usize) -> usize {
 
 /// Das Bild, wie es der X-Server erwartet: 32 Bit pro Pixel, Deckkraft zuoberst, vormultipliziert.
 fn pixels(canvas: &Canvas, order: ImageOrder) -> Vec<u8> {
-    let turn = |p: &[u8]| match order {
-        ImageOrder::MSB_FIRST => [p[3], p[0], p[1], p[2]],
-        _ => [p[2], p[1], p[0], p[3]],
+    let turn = |&[r, g, b, a]: &[u8; 4]| match order {
+        ImageOrder::MSB_FIRST => [a, r, g, b],
+        _ => [b, g, r, a],
     };
-    canvas.pixels.chunks_exact(4).flat_map(turn).collect()
+    canvas.pixels.as_chunks().0.iter().flat_map(turn).collect()
 }
 
 #[cfg(test)]
