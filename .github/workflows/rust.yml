@@ -50,7 +50,7 @@ jobs:
         run: cargo run --release --locked -- --probe 6
       # Über cargo, weil PowerShell auf Fensterprogramme nicht wartet.
       - name: Selbsttest mit echten Fenstern
-        if: runner.os == 'Windows'
+        if: runner.os != 'Linux'
         timeout-minutes: 5
         run: cargo run --release --locked -- --selftest --debug
       - name: Lizenzhinweise vollständig

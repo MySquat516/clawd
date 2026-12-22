@@ -2,7 +2,6 @@
 //! vollständig prüfen lässt.
 
 pub mod art;
-pub mod probe;
 pub mod rng;
 pub mod words;
 pub mod claude;

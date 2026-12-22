@@ -6,7 +6,6 @@ use crate::core::art::{CANVAS_H, CANVAS_W, GROUND_ROW, Pose};
 use crate::core::bubble::{OVERLAY_H, OVERLAY_W, overlay_frame};
 use crate::core::geometry::{Point, Rect, screen_near};
 use crate::core::pet::Pet;
-use crate::core::probe::unit_px;
 use crate::core::words::spinner_frame;
 use crate::render::Canvas;
 use crate::render::overlay::{draw_bubble, draw_star, overlay};
@@ -113,6 +112,11 @@ impl PetView {
     }
 }
 
+/// Pixel pro Rastereinheit: immer ganze Gerätepixel, damit die Pixel-Art auch bei 125 % scharf bleibt.
+fn unit_px(unit: f64, scale: f64) -> u32 {
+    ((unit * scale).round() as u32).max(1)
+}
+
 /// Wohin das Overlay kommt (Pixel) und wo darin der Kopf ist (Punkte).
 fn place(head: Point, pet: &Pet, look: &Look) -> (PixelRect, Point) {
     let s = look.scale;
@@ -133,4 +137,17 @@ fn with_star(base: &Canvas, bubble: Rect, star: Option<&str>, scale: f64) -> Can
         draw_star(&mut canvas, frame, bubble, scale);
     }
     canvas
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_px_is_whole_pixels() {
+        assert_eq!(unit_px(5.0, 1.25), 6);
+        assert_eq!(unit_px(5.0, 1.5), 8);
+        assert_eq!(unit_px(5.0, 2.0), 10);
+        assert_eq!(unit_px(0.1, 1.0), 1);
+    }
 }
