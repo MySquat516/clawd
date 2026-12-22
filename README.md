@@ -78,25 +78,36 @@ starten. Deine Einstellungen bleiben.
 
 ### Mac
 
-Du brauchst einen Mac mit Apple-Chip (M1 oder neuer), macOS 13 oder neuer und die
-Xcode Command Line Tools (`xcode-select --install`).
+Du brauchst einen Mac mit Apple-Chip (M1 oder neuer) und macOS 13 oder neuer, sonst nichts.
 
-```bash
-git clone https://github.com/MySquat516/clawd.git
-cd clawd
-./build.sh --install
-```
+1. **[Clawd für den Mac herunterladen](https://github.com/MySquat516/clawd/releases/latest/download/Clawd-macos-arm64.zip)**
+   und die ZIP-Datei mit einem Doppelklick entpacken (Safari macht das oft schon selbst).
+2. `Clawd.app` in den Ordner **Programme** ziehen. Aus dem Ordner *Downloads* heraus geht nicht alles.
+3. Doppelklick auf Clawd. Beim ersten Mal hält macOS ihn auf, siehe unten.
 
-Das baut Clawd, legt ihn in den Programme-Ordner und startet ihn.
+> [!NOTE]
+> **macOS will Clawd nicht öffnen?** Das passiert bei Apps ohne bezahltes Entwicklerkonto bei Apple. Schließ
+> die Meldung mit *Fertig* (nicht *In den Papierkorb legen*) und öffne *Systemeinstellungen → Datenschutz &
+> Sicherheit*. Scroll nach unten bis zu Clawd, klick auf *Dennoch öffnen* und bestätige es. Der Knopf steht
+> dort etwa eine Stunde lang. Danach startet Clawd ganz normal.
+> Der ganze Code steht offen hier, und die ZIP-Datei baut GitHub automatisch daraus.
+
+**Neue Version:** Clawd im Menü beenden, die alte `Clawd.app` in den Programmen durch die neue ersetzen und
+wieder starten. Deine Einstellungen bleiben. *Dennoch öffnen* fragt macOS dabei noch einmal.
+
+<details>
+<summary><b>Du hast Clawd früher selbst mit <code>build.sh</code> gebaut?</b></summary>
+<br>
+
+Nimm im Menü des alten Clawd den Haken bei *Beim Anmelden starten* weg, beende ihn und ersetze ihn in den
+Programmen durch den neuen. Anzahl, Größe und Schalter übernimmt der neue, und bei Claude Code denkt er
+gleich wieder mit. Den Haken beim Anmelden setzt du danach neu.
+
+</details>
 
 > [!TIP]
-> Soll er auch bei Claude Code mitdenken? Dann schalte das einmal ein
+> Soll er auch bei Claude Code mitdenken? Setz im Menü den Haken bei *Bei Claude Code mitdenken*
 > (mehr dazu unter [Mitdenken bei Claude Code](#-mitdenken-bei-claude-code)).
-> Unter Windows: im Menü den Haken bei *Bei Claude Code mitdenken* setzen. Auf dem Mac:
->
-> ```bash
-> /Applications/Clawd.app/Contents/MacOS/Clawd --claude-hooks an
-> ```
 
 ## 🚀 Starten
 
@@ -105,13 +116,7 @@ In der Taskleiste hat er kein Fenster, dafür ein kleines oranges Symbol neben d
 nicht, steckt es hinter dem kleinen Pfeil **^**. Von dort kannst du es auf die Taskleiste ziehen,
 dann bleibt es sichtbar.
 
-**Mac:** Nach dem Installieren liegt Clawd in deinem **Programme**-Ordner. Von Hand startest du ihn
-über Launchpad, Spotlight (*Clawd*) oder im Terminal:
-
-```bash
-open /Applications/Clawd.app
-```
-
+**Mac:** Doppelklick auf Clawd im Ordner **Programme**, oder such ihn mit Spotlight (*Clawd*).
 Er fällt oben unter der Menüleiste heraus und landet unten am Bildschirmrand. Ein Dock-Symbol
 hat er nicht, dafür ein kleines oranges Symbol oben in der Menüleiste.
 
@@ -143,16 +148,15 @@ mit. In seiner Blase dreht sich der Claude-Kringel, daneben steht, was Claude ge
   während er wegen deiner Abwesenheit schläft, wacht er auf. Hast du ihn selbst schlafen gelegt
   (*Alle schlafen legen*), schläft er weiter.
 - Abschalten: im Menü **Bei Claude Code mitdenken** (Haken weg). Dann beachtet er Claude nicht.
-  Unter Windows nimmt das auch seine Einträge wieder heraus.
+  Das nimmt auch seine Einträge bei Claude Code wieder heraus.
 
 > [!NOTE]
-> **Wie er davon erfährt:** Beim Einschalten (siehe [Installieren](#-installieren)) trägt Clawd
-> in deine Claude-Code-Einstellungen (`.claude/settings.json` in deinem Benutzerordner, auf dem Mac
-> `~/.claude/settings.json`) ein paar kleine Einträge („Hooks“) ein, die Clawd bei jedem Schritt kurz Bescheid geben. Alles andere in der Datei
-> bleibt, wie es ist. Davon behält er nur, *was* Claude tut (zum Beispiel „liest“), nie deine
-> Nachrichten, Dateien oder Befehle, und gespeichert wird nichts. Läuft Clawd nicht oder ist er
-> gelöscht, tun die Einträge nichts und bremsen Claude nicht. Vor der ersten Änderung legt er
-> daneben eine Sicherung an: `settings.json.clawd-backup`.
+> **Wie er davon erfährt:** Setzt du den Haken, trägt Clawd in deine Claude-Code-Einstellungen
+> (`.claude/settings.json` in deinem Benutzerordner) ein paar kleine Einträge („Hooks“) ein, die Clawd bei
+> jedem Schritt kurz Bescheid geben. Alles andere in der Datei bleibt, wie es ist. Davon behält er nur, *was*
+> Claude tut (zum Beispiel „liest“), nie deine Nachrichten, Dateien oder Befehle, und gespeichert wird nichts.
+> Läuft Clawd nicht oder ist er gelöscht, tun die Einträge nichts und bremsen Claude nicht. Vor der ersten
+> Änderung legt er daneben eine Sicherung an: `settings.json.clawd-backup`.
 
 **Gut zu wissen**
 
@@ -196,23 +200,12 @@ Spiel oder Video im Vollbild, siehst du ihn so lange nicht.
 
 ## 🧹 Ganz loswerden
 
-**Windows**
-
 1. Im Menü die Haken bei **Bei Claude Code mitdenken** und **Beim Anmelden starten** entfernen,
    dann **Clawd beenden**.
-2. Den Ordner mit `Clawd.exe` löschen. Seine Einstellungen liegen in `%APPDATA%\Clawd`, den Ordner
-   kannst du auch löschen.
-
-**Mac**
-
-1. Die Claude-Code-Einträge entfernen (am besten zuerst, solange die App noch da ist):
-
-   ```bash
-   /Applications/Clawd.app/Contents/MacOS/Clawd --claude-hooks aus
-   ```
-
-2. Im Menü den Haken bei **Beim Anmelden starten** entfernen und **Clawd beenden**.
-3. `Clawd.app` aus dem Programme-Ordner in den Papierkorb ziehen.
+2. **Windows:** den Ordner mit `Clawd.exe` löschen. Seine Einstellungen liegen in `%APPDATA%\Clawd`, den
+   Ordner kannst du auch löschen.
+   **Mac:** `Clawd.app` aus den Programmen in den Papierkorb ziehen. Seine Einstellungen liegen in
+   `~/Library/Application Support/Clawd`, den Ordner kannst du auch löschen.
 
 Bei Claude Code verschwinden nur Clawds eigene Einträge, alles andere in den Einstellungen bleibt, wie
 es ist. Vergisst du das, ist es auch nicht schlimm: Ohne Clawd tun die Einträge einfach nichts. Die
@@ -220,24 +213,22 @@ Sicherung `settings.json.clawd-backup` im Ordner `.claude` kannst du am Ende auc
 
 ## 🔧 Selbst bauen oder ändern
 
-**Mac:** Alles steckt in einer Datei, [`Clawd.swift`](Clawd.swift). Zum Bauen reichen die Xcode
-Command Line Tools.
-
-| Befehl | Was er tut |
-| --- | --- |
-| `./build.sh` | baut `Clawd.app` in diesem Ordner |
-| `./build.sh --install` | baut, ersetzt die App im Programme-Ordner und startet Clawd neu |
-
-**Windows:** Die Version für Windows ist in Rust geschrieben und liegt im Ordner [`rust`](rust). Du
-brauchst [Rust](https://rustup.rs) und die *Visual Studio Build Tools* mit C++.
+Clawd ist in Rust geschrieben und liegt im Ordner [`rust`](rust). Du brauchst [Rust](https://rustup.rs),
+unter Windows dazu die *Visual Studio Build Tools* mit C++, auf dem Mac die *Xcode Command Line Tools*
+(`xcode-select --install`).
 
 | Befehl (im Ordner `rust`) | Was er tut |
 | --- | --- |
-| `cargo build --release` | baut `target\release\clawd.exe` |
+| `cargo build --release` | baut das Programm nach `target/release` |
 | `cargo test` | prüft, ob noch alles stimmt |
-| `powershell -ExecutionPolicy Bypass -File pack.ps1` | packt die ZIP-Datei zum Weitergeben |
+| `./pack.sh` | packt auf dem Mac `Clawd.app` und die ZIP-Datei nach `target/pack` |
+| `powershell -ExecutionPolicy Bypass -File pack.ps1` | packt die ZIP-Datei für Windows |
 
-**Befehle für beide:** `Clawd` steht für `Clawd.app/Contents/MacOS/Clawd` oder `.\Clawd.exe`.
+**Die erste Mac-App** steckt in einer einzigen Swift-Datei, [`Clawd.swift`](Clawd.swift). Sie ist das Vorbild
+für alles hier und lässt sich weiter bauen: `./build.sh` baut sie in diesem Ordner, `./build.sh --install`
+legt sie in die Programme und startet sie.
+
+**Befehle:** `Clawd` steht für `Clawd.app/Contents/MacOS/Clawd` oder `.\Clawd.exe`.
 
 | Befehl | Was er tut |
 | --- | --- |
@@ -245,7 +236,6 @@ brauchst [Rust](https://rustup.rs) und die *Visual Studio Build Tools* mit C++.
 | `Clawd --render-sheet posen.png` | zeichnet alle Posen in ein Bild; daraus stammen die Bilder hier |
 | `Clawd --claude-hooks status` | zeigt, ob die Claude-Code-Einträge drin sind (`an` / `aus` schaltet sie) |
 | `Clawd --selftest` | probiert alles einmal aus |
-| `Clawd --unittest` (nur Mac) | prüft, ob noch alles stimmt |
 
 ## 📄 Lizenz
 
@@ -253,5 +243,6 @@ Clawd steht unter der [MIT-Lizenz](LICENSE): Jeder darf den Code frei benutzen, 
 weitergeben, auch in eigenen Projekten, solange der Lizenzhinweis dabei bleibt.
 „Claude“ und „Claude Code“ sind Marken von Anthropic.
 
-In der Windows-Version stecken außerdem freie Bausteine anderer und die Schrift JetBrains Mono. Ihre
-Lizenzen liegen in der ZIP-Datei im Ordner `Lizenzen` ([Übersicht](rust/LIZENZEN.txt)).
+In Clawd stecken außerdem freie Bausteine anderer und die Schrift JetBrains Mono. Ihre Lizenzen liegen bei
+([Übersicht](rust/LIZENZEN.txt)): unter Windows im Ordner `Lizenzen`, auf dem Mac in `Clawd.app`
+(Rechtsklick → *Paketinhalt zeigen* → `Contents/Resources/Lizenzen`).
