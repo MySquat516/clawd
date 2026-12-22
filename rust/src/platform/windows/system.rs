@@ -56,8 +56,7 @@ impl WinSystem {
     }
 
     fn claude_root(&self) -> Option<Value> {
-        let text = std::fs::read_to_string(self.claude.as_deref()?).ok()?;
-        serde_json::from_str(&text).ok()
+        hooks::parse_settings(&std::fs::read(self.claude.as_deref()?).ok()?).ok()
     }
 
     /// Der Eintrag, über den Claude Code dieses Clawd.exe aufruft.

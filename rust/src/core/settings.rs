@@ -31,6 +31,7 @@ impl Default for Settings {
 impl Settings {
     pub fn from_json(text: &str) -> Settings {
         let defaults = Settings::default();
+        let text = text.trim_start_matches('\u{feff}'); // UTF-8-BOM aus Windows PowerShell
         let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else { return defaults };
         let flag = |key: &str, default: bool| map.get(key).and_then(Value::as_bool).unwrap_or(default);
         let pet_count = match map.get("petCount").and_then(Value::as_i64) {
@@ -127,5 +128,6 @@ mod tests {
         assert_eq!(Settings::from_json(r#"{"petCount":99}"#).pet_count, MAX_PETS);
         assert_eq!(Settings::from_json(r#"{"unit":3}"#).unit, 3.0);
         assert!(!Settings::from_json(r#"{"followClaude":false}"#).follow_claude);
+        assert_eq!(Settings::from_json("\u{feff}{\"petCount\":4}").pet_count, 4, "mit UTF-8-BOM gespeichert");
     }
 }

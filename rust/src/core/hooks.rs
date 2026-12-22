@@ -1,10 +1,9 @@
 //! Clawds Einträge in Claude Codes Einstellungen (Port von `ClaudeHook` aus Clawd.swift).
 //!
 //! Clawd fasst nur eigene Einträge an: Sie tragen die Markierung `MARKER` im Befehl oder in seinen
-//! Argumenten. Alles andere
-//! in der Datei bleibt, wie es ist, auch die Reihenfolge. Vor jeder Änderung wird der alte Inhalt
-//! nach `settings.json.clawd-backup` gesichert, und eine Datei, die sich nicht lesen lässt, wird
-//! nie überschrieben.
+//! Argumenten. Alles andere in der Datei bleibt, wie es ist, auch die Reihenfolge. Bevor Clawd sich
+//! einträgt, sichert er den Inhalt nach `settings.json.clawd-backup`, und eine Datei, die sich nicht
+//! lesen lässt, wird nie überschrieben.
 
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -60,9 +59,13 @@ pub fn unix_command(exe: &str) -> Result<HookCommand, String> {
 /// Der Befehl für Windows, in der Exec-Form über cmd.exe: `if exist` hält ihn still, wenn Clawd fehlt, und
 /// `more` liest dann Claudes Eingabe, damit Claude Code nie in eine geschlossene Leitung schreibt (wie `cat`
 /// am Mac). Eine Shell-Form liefe ohne Git Bash in PowerShell, und dort kann ein scheiternder
-/// PreToolUse-Hook Claude blockieren. Zeichen, die cmd umdeuten würde, werden abgelehnt.
+/// PreToolUse-Hook Claude blockieren. Zeichen, die cmd umdeuten würde, werden abgelehnt: `%` und `!` immer,
+/// Klammern und andere nur ohne Leerzeichen im Pfad, denn mit Leerzeichen steht er in Anführungszeichen
+/// (so bei `Clawd-windows-x64 (1)`, dem zweiten Download).
 pub fn windows_command(exe: &str, cmd: &str) -> Result<HookCommand, String> {
-    if let Some(bad) = exe.chars().find(|c| "%^&|<>()\"!".contains(*c)) {
+    let quoted = exe.contains([' ', '\t']);
+    let special = |c: &char| "%!\"|<>".contains(*c) || !quoted && "^&(),;=".contains(*c);
+    if let Some(bad) = exe.chars().find(special) {
         return Err(format!(
             "Clawds Pfad enthält das Zeichen „{bad}“ und lässt sich so nicht eintragen: {exe}\n\
              Leg Clawd.exe bitte in einen Ordner ohne Sonderzeichen."
@@ -210,6 +213,11 @@ pub fn json_text(value: &Value) -> String {
     text
 }
 
+/// Liest Claude Codes Einstellungen, auch mit einem UTF-8-BOM am Anfang (Windows PowerShell 5 schreibt eines).
+pub fn parse_settings(data: &[u8]) -> serde_json::Result<Value> {
+    serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data))
+}
+
 /// Trägt Clawds Hooks in die Datei ein oder aus.
 pub fn set_installed(settings: &Path, on: bool, entry: &Value) -> Result<(), String> {
     let shown = settings.display();
@@ -220,7 +228,7 @@ pub fn set_installed(settings: &Path, on: bool, entry: &Value) -> Result<(), Str
     };
     let root = match &original {
         Some(data) => {
-            let value: Value = serde_json::from_slice(data)
+            let value = parse_settings(data)
                 .map_err(|e| format!("{shown} ist kein gültiges JSON ({e}). Die Datei bleibt unverändert."))?;
             if !value.is_object() {
                 return Err(format!("{shown} enthält kein JSON-Objekt. Die Datei bleibt unverändert."));
@@ -241,7 +249,11 @@ pub fn set_installed(settings: &Path, on: bool, entry: &Value) -> Result<(), Str
                 "{}.clawd-backup",
                 settings.file_name().and_then(|n| n.to_str()).unwrap_or("settings.json")
             ));
-            fs::write(&backup, data).map_err(|e| format!("Konnte die Sicherung {} nicht schreiben ({e}).", backup.display()))?;
+            // Sie hält den letzten Stand ohne Clawd: Umtragen und Austragen überschreiben sie nicht.
+            if installed_events(&root).is_empty() || !backup.exists() {
+                fs::write(&backup, data)
+                    .map_err(|e| format!("Konnte die Sicherung {} nicht schreiben ({e}).", backup.display()))?;
+            }
         }
         None => {
             if let Some(dir) = settings.parent() {
@@ -378,12 +390,50 @@ mod tests {
     }
 
     #[test]
-    fn special_characters_are_refused() {
-        let bad_paths = [r"C:\x (1)\Clawd.exe", r"C:\100%\Clawd.exe", r"C:\a&b\Clawd.exe", r"C:\a^b\x.exe", r"C:\a!b\x.exe"];
-        for bad in bad_paths {
-            assert!(windows_command(bad, CMD).is_err(), "{bad}");
+    fn quoted_paths_may_hold_special_characters() {
+        // Mit Leerzeichen setzt Claude Code den Pfad in Anführungszeichen, dann deutet cmd diese Zeichen nicht um.
+        for good in [WIN_EXE, r"C:\Clawd-windows-x64 (1)\Clawd.exe", r"C:\a & b,c;d=e^f\Clawd.exe"] {
+            assert!(windows_command(good, CMD).is_ok(), "{good}");
         }
-        assert!(windows_command(WIN_EXE, CMD).is_ok(), "Leerzeichen sind erlaubt");
+        for bad in ["x(1)", "a&b", "a^b", "a,b", "a;b", "a=b"] {
+            assert!(windows_command(&format!(r"C:\{bad}\Clawd.exe"), CMD).is_err(), "ohne Anführungszeichen: {bad}");
+        }
+        for bad in [r"C:\100%\Clawd.exe", r"C:\100 % x\Clawd.exe", r"C:\a!b\x.exe", r"C:\a ! b\x.exe"] {
+            assert!(windows_command(bad, CMD).is_err(), "auch in Anführungszeichen: {bad}");
+        }
+    }
+
+    /// Der ganze Weg mit dem echten cmd.exe, so gestartet wie von Claude Code (Programm und Argumente).
+    #[cfg(windows)]
+    #[test]
+    fn cmd_runs_the_hook_from_a_download_folder() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let dir = temp_dir("download").join("Clawd-windows-x64 (1) & mehr");
+        fs::create_dir_all(&dir).unwrap();
+        // Statt Clawd.exe eine Stapeldatei, die zeigt, dass und womit sie lief.
+        let exe = dir.join("Clawd.cmd");
+        fs::write(&exe, "@echo %1 %2>\"%~dp0lief.txt\"\r\n@more >nul\r\n").unwrap();
+        let Ok(HookCommand::Exec { program, args }) =
+            windows_command(&exe.display().to_string(), &cmd_path(None, std::env::var("SystemRoot").ok().as_deref()))
+        else {
+            panic!("der Pfad wird abgelehnt")
+        };
+        let run = || {
+            let pipe = || Stdio::piped();
+            let mut child =
+                Command::new(&program).args(&args).stdin(pipe()).stdout(pipe()).stderr(pipe()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(&vec![b'x'; 200_000]).expect("die Eingabe wird gelesen");
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            assert!(out.stdout.is_empty() && out.stderr.is_empty(), "still: {out:?}");
+        };
+        run();
+        assert_eq!(fs::read_to_string(dir.join("lief.txt")).unwrap().trim(), format!("--hook \"{MARKER}\""));
+        fs::remove_file(&exe).unwrap();
+        fs::remove_file(dir.join("lief.txt")).unwrap();
+        run();
+        assert!(!dir.join("lief.txt").exists(), "ohne Clawd bleibt es still");
     }
 
     #[test]
@@ -469,6 +519,43 @@ mod tests {
         assert_eq!(installed_events(&now).len(), 7);
         set_installed(&settings, false, &command()).unwrap();
         assert_eq!(fs::read_to_string(&settings).unwrap(), before);
+    }
+
+    #[test]
+    fn backup_keeps_the_state_without_clawd() {
+        let dir = temp_dir("backup-kept");
+        let settings = dir.join("settings.json");
+        let backup = || fs::read_to_string(dir.join("settings.json.clawd-backup")).unwrap();
+        let before = "{ \"theme\": \"dark\" }";
+        fs::write(&settings, before).unwrap();
+        set_installed(&settings, true, &windows()).unwrap();
+        let moved = windows_command(r"D:\Clawd\Clawd.exe", CMD).unwrap().entry();
+        set_installed(&settings, true, &moved).unwrap();
+        assert_eq!(backup(), before, "ein neuer Ort überschreibt sie nicht");
+        set_installed(&settings, false, &moved).unwrap();
+        assert_eq!(backup(), before, "Austragen auch nicht");
+
+        let changed = "{ \"theme\": \"light\" }";
+        fs::write(&settings, changed).unwrap();
+        set_installed(&settings, true, &windows()).unwrap();
+        assert_eq!(backup(), changed, "beim nächsten Eintragen zählt der neue Stand");
+
+        fs::remove_file(dir.join("settings.json.clawd-backup")).unwrap();
+        let with_clawd = fs::read_to_string(&settings).unwrap();
+        set_installed(&settings, false, &windows()).unwrap();
+        assert_eq!(backup(), with_clawd, "ohne Sicherung lieber diese als keine");
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_fine() {
+        // Windows PowerShell 5 speichert UTF-8 mit diesem Zeichen am Anfang.
+        let dir = temp_dir("bom");
+        let settings = dir.join("settings.json");
+        fs::write(&settings, "\u{feff}{\"theme\":\"dark\"}").unwrap();
+        set_installed(&settings, true, &windows()).unwrap();
+        let now = parse_settings(&fs::read(&settings).unwrap()).unwrap();
+        assert_eq!((now["theme"].as_str(), installed_events(&now).len()), (Some("dark"), 7));
+        assert_eq!(parse_settings(b"\xef\xbb\xbf{\"a\":1}").unwrap(), json!({"a": 1}));
     }
 
     #[test]
