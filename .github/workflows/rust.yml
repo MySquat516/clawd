@@ -21,6 +21,9 @@ permissions:
 jobs:
   test:
     name: ${{ matrix.os }}
+    # Den Zweig rust prüft schon der Push. Sein Pull Request soll nicht noch einmal dieselben Rechner
+    # belegen, denn Macs sind bei GitHub knapp.
+    if: github.event_name != 'pull_request' || github.head_ref != 'rust' || github.event.pull_request.head.repo.fork
     strategy:
       fail-fast: false
       matrix:
@@ -207,6 +210,7 @@ jobs:
   sheet:
     # Zeichnet den Posenbogen mit der Mac-App und mit der Rust-Version, zum Vergleich nebeneinander.
     name: Posenbogen
+    needs: test # erst danach, so braucht ein Stand nie zwei Macs zugleich
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
