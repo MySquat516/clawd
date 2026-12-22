@@ -54,6 +54,9 @@ fn main() -> ExitCode {
             .write_png(&path)
             .map(|()| println!("Posenbogen gezeichnet: {}", path.display()))
             .map_err(|e| format!("Konnte {} nicht schreiben: {e}", path.display())),
+        cli::Command::RenderIco(path) => std::fs::write(&path, render::icon::ico())
+            .map(|()| println!("Symbol geschrieben: {}", path.display()))
+            .map_err(|e| format!("Konnte {} nicht schreiben: {e}", path.display())),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

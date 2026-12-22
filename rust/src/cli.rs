@@ -13,6 +13,8 @@ pub enum Command {
     ClaudeHooks(HookMode),
     /// Den Posenbogen wie bei der Mac-App (alle Posen und Szenen mit Blasen) in ein PNG zeichnen.
     RenderSheet(PathBuf),
+    /// Das Symbol von Clawd.exe als ICO-Datei schreiben (`assets/clawd.ico`).
+    RenderIco(PathBuf),
     Version,
 }
 
@@ -50,10 +52,15 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         ["--render-sheet"] => {
             Err("--render-sheet braucht einen Dateinamen, zum Beispiel: --render-sheet posen.png".to_string())
         }
+        ["--render-ico", path] => Ok(Command::RenderIco(PathBuf::from(path))),
+        ["--render-ico"] => {
+            Err("--render-ico braucht einen Dateinamen, zum Beispiel: --render-ico clawd.ico".to_string())
+        }
         ["--version"] => Ok(Command::Version),
         _ => Err(format!(
             "Unbekannter Aufruf: {}\nMöglich sind: --selftest, --debug, --probe <Sekunden>, \
-             --claude-hooks an|aus|status, --render-sheet <Datei.png>, --version",
+             --claude-hooks an|aus|status, --render-sheet <Datei.png>, \
+             --render-ico <Datei.ico>, --version",
             args.join(" ")
         )),
     }
@@ -118,6 +125,12 @@ mod tests {
     fn render_sheet_takes_a_path() {
         assert_eq!(parse(&args(&["--render-sheet", "p.png"])), Ok(Command::RenderSheet("p.png".into())));
         assert!(parse(&args(&["--render-sheet"])).unwrap_err().contains("Dateinamen"));
+    }
+
+    #[test]
+    fn render_ico_takes_a_path() {
+        assert_eq!(parse(&args(&["--render-ico", "c.ico"])), Ok(Command::RenderIco("c.ico".into())));
+        assert!(parse(&args(&["--render-ico"])).unwrap_err().contains("Dateinamen"));
     }
 
     #[test]

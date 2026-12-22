@@ -98,6 +98,18 @@ impl Canvas {
         }
     }
 
+    /// Füllt eine Form in Pixeln mit einem Verlauf von ihrer Oberkante bis zu ihrer Unterkante.
+    pub fn fill_path_down(&mut self, path: &sk::Path, top: Rgba, bottom: Rgba) {
+        let stop = |at, c: Rgba| sk::GradientStop::new(at, sk::Color::from_rgba8(c.r, c.g, c.b, c.a));
+        let (from, to) = (sk::Point::from_xy(0.0, path.bounds().top()), sk::Point::from_xy(0.0, path.bounds().bottom()));
+        let stops = vec![stop(0.0, top), stop(1.0, bottom)];
+        let shader = sk::LinearGradient::new(from, to, stops, sk::SpreadMode::Pad, sk::Transform::identity());
+        if let (Some(shader), Some(mut pixmap)) = (shader, self.pixmap()) {
+            let paint = sk::Paint { shader, anti_alias: true, ..sk::Paint::default() };
+            pixmap.fill_path(path, &paint, sk::FillRule::Winding, sk::Transform::identity(), None);
+        }
+    }
+
     /// Zieht eine Linie der Breite `width` (in Punkten) um die Form, mit spitzen Ecken und glatten Enden
     /// wie Core Graphics.
     pub fn stroke_path(&mut self, path: &sk::Path, color: Rgba, width: f64, scale: f64) {
@@ -174,8 +186,8 @@ impl Canvas {
         }
     }
 
-    /// Speichert das Bild als PNG (mit gerader Deckkraft, wie PNG es verlangt).
-    pub fn write_png(&self, path: &std::path::Path) -> std::io::Result<()> {
+    /// Die Pixel mit gerader Deckkraft, wie PNG- und ICO-Dateien sie verlangen.
+    pub fn straight(&self) -> Vec<u8> {
         let mut straight = self.pixels.clone();
         for px in straight.as_chunks_mut::<4>().0 {
             let a = u32::from(px[3]);
@@ -185,13 +197,24 @@ impl Canvas {
                 }
             }
         }
-        let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-        let mut encoder = png::Encoder::new(file, self.width, self.height);
+        straight
+    }
+
+    /// Das Bild als PNG-Datei im Speicher.
+    pub fn png(&self) -> std::io::Result<Vec<u8>> {
+        let mut data = Vec::new();
+        let mut encoder = png::Encoder::new(&mut data, self.width, self.height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().map_err(std::io::Error::other)?;
-        writer.write_image_data(&straight).map_err(std::io::Error::other)?;
-        writer.finish().map_err(std::io::Error::other)
+        writer.write_image_data(&self.straight()).map_err(std::io::Error::other)?;
+        writer.finish().map_err(std::io::Error::other)?;
+        Ok(data)
+    }
+
+    /// Speichert das Bild als PNG.
+    pub fn write_png(&self, path: &std::path::Path) -> std::io::Result<()> {
+        std::fs::write(path, self.png()?)
     }
 }
 
