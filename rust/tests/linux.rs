@@ -299,6 +299,24 @@ fn the_menu_opens_and_quits() {
     assert!(run.end("Clawd endet"));
 }
 
+/// Unter Wayland kommen Klicks auf andere Programme nicht an, das Menü darf trotzdem nicht stehen bleiben.
+#[test]
+fn under_wayland_the_menu_closes_by_itself() {
+    let place = Place::new("vonselbst");
+    let _run = place.start_with(|command| command.env("WAYLAND_DISPLAY", "wayland-0"));
+    place.standing();
+    place.open_menu();
+    place.pointer(2, 2);
+    wait_for("nie betreten: zu nach einer Weile", 6.0, || place.menu().is_none().then_some(()));
+
+    let menu = place.open_menu();
+    place.pointer(menu.x + 60, menu.y + 60);
+    std::thread::sleep(Duration::from_secs(5));
+    let menu = place.menu().expect("offen, solange die Maus darin ist");
+    place.pointer(if menu.x > 20 { 2 } else { 1278 }, 2);
+    wait_for("verlassen: zu", 3.0, || place.menu().is_none().then_some(()));
+}
+
 #[test]
 fn the_menu_changes_and_remembers() {
     let place = Place::new("wahl");

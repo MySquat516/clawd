@@ -115,17 +115,31 @@ impl LinuxSystem {
         unix_command(self.exe()?).map(|command| command.entry())
     }
 
+    /// Hat `--install` das Programm unter `~/.local/bin/clawd` angelegt? Sonst gehört es jemand anderem.
+    fn owns_program(&self, places: &Places) -> bool {
+        let program = places.program();
+        let entry = fs::read_to_string(places.menu()).unwrap_or_default();
+        self.exe.as_deref().is_some_and(|exe| Path::new(exe) == program)
+            || desktop::value(&entry, "Exec") == Some(desktop::exec(&program.display().to_string()).as_str())
+    }
+
     /// `--install`: Programm, Symbol und Startmenü-Eintrag in den Benutzerordner legen.
     pub fn install(&self) -> Result<String, String> {
         let (places, exe) = (self.places()?, Path::new(self.exe()?));
         let program = places.program();
-        if exe != program {
-            let data = fs::read(exe).map_err(|e| format!("Konnte {} nicht lesen ({e}).", exe.display()))?;
-            put(&program, &data, 0o755)?;
+        if program.exists() && !self.owns_program(places) {
+            return Err(format!(
+                "Dort, wo Clawd hin soll, liegt schon ein anderes Programm: {}\nVerschiebe oder lösche es zuerst.",
+                program.display()
+            ));
         }
         let icon = icon::app(256).png().map_err(|e| format!("Das Symbol ließ sich nicht zeichnen ({e})."))?;
         put(&places.icon(), &icon, 0o644)?;
         put(&places.menu(), desktop::menu_entry(&program.display().to_string()).as_bytes(), 0o644)?;
+        if exe != program {
+            let data = fs::read(exe).map_err(|e| format!("Konnte {} nicht lesen ({e}).", exe.display()))?;
+            put(&program, &data, 0o755)?;
+        }
         Ok(format!(
             "Fertig. Clawd liegt jetzt in {0} und steht im Startmenü.\nStarte ihn dort oder hiermit: {0}\n\
              Den Ordner, aus dem du ihn eingerichtet hast, brauchst du nicht mehr.",
@@ -140,7 +154,10 @@ impl LinuxSystem {
             self.set_hooks(false)?;
         }
         let places = self.places()?;
-        let files = [places.autostart(), places.menu(), places.icon(), places.settings(), places.program()];
+        let mut files = vec![places.autostart(), places.menu(), places.icon(), places.settings()];
+        if self.owns_program(places) {
+            files.push(places.program());
+        }
         let mut gone = 0;
         for file in &files {
             gone += usize::from(remove(file)?);
@@ -358,6 +375,18 @@ mod tests {
         after.retain(|f| !f.starts_with(".claude/")); // Claude Codes Datei bleibt, ohne Clawd darin
         assert_eq!(after, before);
         assert!(!home.text(".claude/settings.json").contains("clawd"));
+    }
+
+    #[test]
+    fn someone_elses_program_stays() {
+        let mut home = Home::new("fremd");
+        let program = home.dir.join(".local/bin/clawd");
+        put(&program, b"etwas ganz anderes", 0o755).unwrap();
+        let before = home.files();
+        assert!(home.sys.install().unwrap_err().contains(&program.display().to_string()));
+        assert!(home.sys.uninstall().unwrap().contains("nichts"));
+        assert_eq!(home.files(), before);
+        assert_eq!(home.text(".local/bin/clawd"), "etwas ganz anderes");
     }
 
     #[test]

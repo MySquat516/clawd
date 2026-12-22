@@ -33,8 +33,8 @@ Gut zu wissen
 - Neue Version? Clawd im Menü beenden, in ihrem Ordner wieder
   ./clawd --install eingeben und neu starten. Deine Einstellungen bleiben.
 - Unter Wayland sieht Clawd von anderen Programmen nur wenig. Er läuft dort
-  meistens nur unten am Rand statt auf Fenstern. Beim Anmelden kannst du oft
-  auch „X11“ oder „Xorg“ wählen, dann kann er alles.
+  meistens nur unten am Rand statt auf Fenstern. Auf manchen Systemen kannst du
+  beim Anmelden „X11“ oder „Xorg“ wählen, dann kann er alles.
 
 
 Loswerden

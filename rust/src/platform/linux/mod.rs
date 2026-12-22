@@ -57,8 +57,8 @@ struct OpenMenu {
     keys: Vec<(Keycode, Key)>,
     /// Klicks daneben kommen an. Unter Wayland nur über X11-Fenstern.
     watched: bool,
-    /// Seit wann die Maus nicht mehr im Menü ist (Sekunden seit `clock`).
-    left: Option<f64>,
+    /// Ohne Klicks daneben: wann es sich schließt (Sekunden seit `clock`), wenn die Maus nicht hineinkommt.
+    closes: Option<f64>,
 }
 
 struct State {
@@ -112,8 +112,10 @@ enum Tick {
 const SCREEN_CHECK: f64 = 2.0;
 /// Höchstens so oft kommt Clawd wieder nach vorne, damit er sich nie mit einem anderen Fenster streitet.
 const RAISE_GAP: f64 = 0.2;
-/// So lange bleibt das Menü offen, wenn die Maus es verlässt und Clawd Klicks daneben nicht sieht.
+/// So lange bleibt das Menü offen, wenn Clawd Klicks daneben nicht sieht und die Maus es verlässt …
 const MENU_PATIENCE: f64 = 1.5;
+/// … oder nie hineinkommt.
+const MENU_WELCOME: f64 = 4.0;
 
 const LEFT: u8 = 1;
 const RIGHT: u8 = 3;
@@ -355,11 +357,11 @@ impl State {
                 return self.pick(pick);
             }
             Event::EnterNotify(e) if e.mode == NotifyMode::NORMAL => {
-                self.menu.as_mut()?.left = None;
+                self.menu.as_mut()?.closes = None;
             }
             Event::LeaveNotify(e) if e.mode == NotifyMode::NORMAL => {
                 let now = self.clock.elapsed().as_secs_f64();
-                self.menu.as_mut()?.left = Some(now);
+                self.menu.as_mut()?.closes = Some(now + MENU_PATIENCE);
             }
             Event::PropertyNotify(e)
                 if [atoms._NET_CLIENT_LIST_STACKING, atoms._NET_CLIENT_LIST, atoms._NET_ACTIVE_WINDOW]
@@ -420,7 +422,7 @@ impl State {
                 self.let_go(); // das Loslassen selbst ging verloren, etwa weil das Fenster verschwand
             }
         }
-        if self.menu.as_ref().is_some_and(|m| !m.watched && m.left.is_some_and(|t| real - t > MENU_PATIENCE)) {
+        if self.menu.as_ref().is_some_and(|m| !m.watched && m.closes.is_some_and(|at| real > at)) {
             self.close_menu();
         }
         if self.app.scan_due(now) {
@@ -557,8 +559,9 @@ impl State {
             Ok(glass) => glass,
             Err(e) => return log::line(&e),
         };
-        let menu = self.menu.insert(OpenMenu { popup, glass, keys: menu_keys(&self.x11), watched: false, left: None });
-        let id = menu.glass.id();
+        let id = glass.id();
+        let closes = Some(self.clock.elapsed().as_secs_f64() + MENU_WELCOME);
+        self.menu = Some(OpenMenu { popup, glass, keys: menu_keys(&self.x11), watched: false, closes });
         self.paint_menu();
         let watched = self.grab(id).unwrap_or(false);
         log::line(if watched { "Menü offen" } else { "Menü offen, Klicks daneben sieht Clawd nicht" });
@@ -568,17 +571,19 @@ impl State {
     }
 
     /// Solange das Menü offen ist, gehen Maus und Tasten dorthin, damit ein Klick daneben und Escape es
-    /// schließen. `true`: Klicks daneben kommen an.
+    /// schließen. `true`: Klicks daneben kommen an. Unter Wayland bekäme Clawd sie auch so nicht, und das
+    /// Festhalten verschluckte nur, dass die Maus das Menü verlässt.
     fn grab(&self, window: Window) -> Option<bool> {
+        if self.x11.wayland {
+            return Some(false);
+        }
         let (conn, now) = (&self.x11.conn, x11rb::CURRENT_TIME);
         let events = EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION;
         let mode = GrabMode::ASYNC;
         let pointer = conn.grab_pointer(false, window, events, mode, mode, x11rb::NONE, x11rb::NONE, now).ok()?;
         let grabbed = pointer.reply().ok()?.status == GrabStatus::SUCCESS;
-        if !self.x11.wayland {
-            let _ = conn.grab_keyboard(false, window, now, mode, mode).ok()?.reply();
-        }
-        Some(grabbed && !self.x11.wayland)
+        let _ = conn.grab_keyboard(false, window, now, mode, mode).ok()?.reply();
+        Some(grabbed)
     }
 
     fn paint_menu(&mut self) {
