@@ -11,7 +11,7 @@ mod screens;
 mod system;
 mod tray;
 
-use super::RunOptions;
+use super::{RunOptions, seed};
 use super::meter::Meter;
 use super::pace::next_frame;
 use crate::app::message::{self, Message};
@@ -26,7 +26,7 @@ use layered::{LayeredWindow, register_class, wide};
 use tray::Tray;
 use std::cell::{Cell, RefCell};
 use std::ptr::{null, null_mut};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 use windows_sys::Win32::Foundation::{
     FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, POINT, WAIT_OBJECT_0, WPARAM,
 };
@@ -649,12 +649,6 @@ fn same_guid(a: &GUID, b: &GUID) -> bool {
 fn cursor(scale: f64) -> Option<Point> {
     let mut p = POINT { x: 0, y: 0 };
     (unsafe { GetCursorPos(&mut p) } != 0).then(|| Point::new(f64::from(p.x) / scale, f64::from(p.y) / scale))
-}
-
-/// Ein Startwert für den Zufall: jedes Mal anders.
-fn seed() -> u64 {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
-    nanos ^ u64::from(std::process::id()).rotate_left(32)
 }
 
 /// Bisher verbrauchte Rechenzeit dieses Programms in Sekunden.

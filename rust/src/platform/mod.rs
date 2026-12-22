@@ -1,16 +1,20 @@
 //! Die Schicht zum Betriebssystem: Fenster, Maus, Bildschirme.
 //!
 //! `run(opts)` startet Clawd. `seconds` begrenzt die Laufzeit für Tests und Messungen; am Ende steht
-//! eine Zeile mit Bildern pro Sekunde und Rechenlast. Windows und macOS sind fertig, Linux kommt noch.
+//! eine Zeile mit Bildern pro Sekunde und Rechenlast.
 
 pub mod meter;
 pub mod pace;
 pub mod single;
 
+#[cfg(all(unix, not(target_os = "macos")))]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
 mod windows;
+
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Was beim Start gewünscht ist.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -37,20 +41,14 @@ pub use windows::{alert, attach_console, claude_hooks, forward_hook, run};
 #[cfg(target_os = "macos")]
 pub use macos::{alert, claude_hooks, forward_hook, run};
 
-#[cfg(not(any(target_os = "macos", windows)))]
-pub fn run(_opts: RunOptions) -> Result<(), String> {
-    Err("Clawd läuft auf diesem System noch nicht.".to_string())
-}
+#[cfg(all(unix, not(target_os = "macos")))]
+pub use linux::{alert, claude_hooks, forward_hook, install, run, uninstall};
 
-/// `--claude-hooks`: Linux kommt später.
-#[cfg(not(any(target_os = "macos", windows)))]
-pub fn claude_hooks(_change: Option<bool>) -> Result<String, String> {
-    Err("--claude-hooks kommt auf diesem System später.".to_string())
+/// Ein Startwert für den Zufall: jedes Mal anders.
+fn seed() -> u64 {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    nanos ^ u64::from(std::process::id()).rotate_left(32)
 }
-
-/// `--hook`: unter Linux noch still nichts.
-#[cfg(not(any(target_os = "macos", windows)))]
-pub fn forward_hook(_input: &str) {}
 
 /// `--install` und `--uninstall`: Nur unter Linux trägt sich Clawd selbst ins Startmenü ein.
 #[cfg(any(target_os = "macos", windows))]
@@ -63,24 +61,9 @@ pub fn uninstall() -> Result<String, String> {
     Err("--uninstall gibt es nur unter Linux. Wie du Clawd hier entfernst, steht in der Anleitung.".to_string())
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
-pub fn install() -> Result<String, String> {
-    Err("--install kommt noch.".to_string())
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-pub fn uninstall() -> Result<String, String> {
-    Err("--uninstall kommt noch.".to_string())
-}
-
 /// Nur Windows trennt Programme mit und ohne Konsole.
 #[cfg(not(windows))]
 pub fn attach_console() {}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-pub fn alert(text: &str) {
-    eprintln!("{text}");
-}
 
 #[cfg(test)]
 mod tests {
