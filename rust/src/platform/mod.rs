@@ -1,11 +1,11 @@
 //! Die Schicht zum Betriebssystem: Fenster, Maus, Bildschirme.
 //!
 //! `run(opts)` startet Clawd. `seconds` begrenzt die Laufzeit für Tests und Messungen; am Ende steht
-//! eine Zeile mit Bildern pro Sekunde und Rechenlast. Unter macOS läuft bis zum Umzug der Mac-App
-//! weiter der Probebau.
+//! eine Zeile mit Bildern pro Sekunde und Rechenlast. Windows und macOS sind fertig, Linux kommt noch.
 
 pub mod meter;
 pub mod pace;
+pub mod single;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -35,33 +35,28 @@ impl RunOptions {
 pub use windows::{alert, attach_console, claude_hooks, forward_hook, run};
 
 #[cfg(target_os = "macos")]
-pub fn run(opts: RunOptions) -> Result<(), String> {
-    if opts.selftest {
-        return Err("Der Selbsttest kommt mit dem Umzug der Mac-App.".to_string());
-    }
-    macos::run_probe(opts.seconds)
-}
+pub use macos::{alert, claude_hooks, forward_hook, run};
 
 #[cfg(not(any(target_os = "macos", windows)))]
 pub fn run(_opts: RunOptions) -> Result<(), String> {
-    Err("Der Probebau läuft auf diesem System noch nicht.".to_string())
+    Err("Clawd läuft auf diesem System noch nicht.".to_string())
 }
 
-/// `--claude-hooks` gibt es bisher nur unter Windows: Auf dem Mac darf die Rust-Version die echten
-/// Einstellungen noch nicht ändern, Linux kommt später.
-#[cfg(not(windows))]
+/// `--claude-hooks`: Linux kommt später.
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn claude_hooks(_change: Option<bool>) -> Result<String, String> {
     Err("--claude-hooks kommt auf diesem System später.".to_string())
 }
 
-/// `--hook`: bisher nur unter Windows; sonst still nichts.
-#[cfg(not(windows))]
+/// `--hook`: unter Linux noch still nichts.
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn forward_hook(_input: &str) {}
 
+/// Nur Windows trennt Programme mit und ohne Konsole.
 #[cfg(not(windows))]
 pub fn attach_console() {}
 
-#[cfg(not(windows))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn alert(text: &str) {
     eprintln!("{text}");
 }

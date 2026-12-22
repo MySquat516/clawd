@@ -42,6 +42,12 @@ impl Rect {
         p.x >= self.x && p.x < self.right() && p.y >= self.y && p.y < self.bottom()
     }
 
+    /// Dasselbe Rechteck, wenn y von der anderen Kante einer `height` hohen Fläche aus zählt: AppKit auf dem
+    /// Mac misst von unten, der Kern von oben. Zweimal angewendet ergibt wieder das Rechteck selbst.
+    pub fn upside_down(&self, height: f64) -> Rect {
+        Rect::new(self.x, height - self.bottom(), self.w, self.h)
+    }
+
     /// Um `d` nach allen Seiten vergrößert (negativ: verkleinert).
     pub fn grown(&self, d: f64) -> Rect {
         Rect::new(self.x - d, self.y - d, self.w + 2.0 * d, self.h + 2.0 * d)
@@ -91,5 +97,15 @@ mod tests {
         assert_eq!(screen_near(&[left, right], Point::new(-50.0, 300.0)), left);
         assert_eq!(screen_near(&[left, right], Point::new(1000.0, 100.0)), right, "auf der gemeinsamen Kante: der, der ihn enthält");
         assert_eq!(screen_near(&[], Point::new(5.0, 5.0)), FALLBACK_SCREEN);
+    }
+
+    #[test]
+    fn upside_down_turns_y_around() {
+        // Ein Mac-Bildschirm mit 900 Punkten Höhe: AppKit zählt y von unten.
+        let visible = Rect::new(0.0, 70.0, 1440.0, 805.0); // unten das Dock, oben 25 Punkte Menüleiste
+        assert_eq!(visible.upside_down(900.0), Rect::new(0.0, 25.0, 1440.0, 805.0));
+        assert_eq!(visible.upside_down(900.0).upside_down(900.0), visible, "und zurück");
+        let above = Rect::new(200.0, 900.0, 1920.0, 1080.0);
+        assert_eq!(above.upside_down(900.0), Rect::new(200.0, -1080.0, 1920.0, 1080.0), "der Bildschirm darüber");
     }
 }

@@ -1,5 +1,6 @@
-//! Clawds Symbole: im Tray die Figur in Orange mit ausgestanzten Augen wie `Icons.statusBarImage` der
-//! Mac-App, für Clawd.exe die Figur auf einer dunklen Kachel wie `Icons.appIcon`.
+//! Clawds Symbole: im Tray und in der Menüleiste die Figur in Orange mit ausgestanzten Augen wie
+//! `Icons.statusBarImage` der Swift-App, für das Programm die Figur auf einer dunklen Kachel wie
+//! `Icons.appIcon`.
 
 use crate::core::art::{self, INK, Pose, Rgba, Shape};
 use crate::core::geometry::Rect;
@@ -24,8 +25,18 @@ const TILE_BOTTOM: Rgba = Rgba::new(23, 20, 19, 255);
 pub fn tray(px: u32) -> Canvas {
     let unit = (px / FIGURE_W).max(1);
     let (left, top) = centered(px, unit);
+    punched(px, px, unit, left, top)
+}
+
+/// Das Bild in der Menüleiste des Macs: 18 × 12 Einheiten, mit einer Einheit Rand um die Figur.
+pub fn menu_bar(unit: u32) -> Canvas {
+    punched(18 * unit, 12 * unit, unit, -f64::from(unit), -f64::from(unit))
+}
+
+/// Clawd stehend ohne Schatten, die Augen ausgestanzt; die Leinwand der Pose beginnt bei (left, top).
+fn punched(width: u32, height: u32, unit: u32, left: f64, top: f64) -> Canvas {
     let pose = Pose { shadow: false, ..Pose::default() };
-    let mut canvas = Canvas::new(px, px);
+    let mut canvas = Canvas::new(width, height);
     canvas.draw_pose(&pose, unit, left, top);
     let u = f64::from(unit);
     for shape in art::shapes(&pose) {
@@ -59,6 +70,72 @@ pub fn app(px: u32) -> Canvas {
     let (left, top) = centered(px, unit);
     canvas.draw_pose(&Pose { shadow: false, ..Pose::default() }, unit, left, top);
     canvas
+}
+
+/// So groß wird das Symbol des Macs gemalt; daraus entstehen durch Mitteln die kleinen Größen.
+const MAC_FULL: u32 = 1024;
+/// Die Bilder einer ICNS-Datei mit ihrer Kennung: 16, 32, 128, 256 und 512 Punkte, je einfach und doppelt.
+const ICNS_SIZES: [(&[u8; 4], u32); 10] = [
+    (b"icp4", 16),
+    (b"ic11", 32),
+    (b"icp5", 32),
+    (b"ic12", 64),
+    (b"ic07", 128),
+    (b"ic13", 256),
+    (b"ic08", 256),
+    (b"ic14", 512),
+    (b"ic09", 512),
+    (b"ic10", 1024),
+];
+
+/// Das Symbol von Clawd.app mit den Maßen der Swift-App: rundum ein Rand von knapp einem Zehntel, wie bei
+/// allen Mac-Symbolen, und die Figur mit ganzen Pixeln pro Rastereinheit. Wo die nicht passen, wird das
+/// große Symbol verkleinert.
+pub fn mac_app(px: u32) -> Canvas {
+    let inset = f64::from(px) * 100.0 / 1024.0;
+    let side = f64::from(px) - 2.0 * inset;
+    let unit = (side * 0.62 / 18.0).floor() as u32;
+    if unit < 4 {
+        return shrunk(&mac_app(MAC_FULL), MAC_FULL / px);
+    }
+    let mut canvas = Canvas::new(px, px);
+    if let Some(tile) = rounded_rect(Rect::new(inset, inset, side, side), side * 0.225) {
+        canvas.fill_path_down(&tile, TILE_TOP, TILE_BOTTOM);
+    }
+    let (left, top) = centered(px, unit);
+    canvas.draw_pose(&Pose { shadow: false, ..Pose::default() }, unit, left, top);
+    canvas
+}
+
+/// Verkleinert: Jedes Pixel ist der Mittelwert von `by` × `by` Pixeln.
+fn shrunk(large: &Canvas, by: u32) -> Canvas {
+    let mut small = Canvas::new(large.width / by, large.height / by);
+    let width = small.width;
+    for (i, px) in small.pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (i as u32 % width * by, i as u32 / width * by);
+        let mut sum = [0u32; 4];
+        for (dx, dy) in (0..by).flat_map(|dy| (0..by).map(move |dx| (dx, dy))) {
+            for (s, c) in sum.iter_mut().zip(large.pixel(x + dx, y + dy)) {
+                *s += u32::from(c);
+            }
+        }
+        *px = sum.map(|s| ((s + by * by / 2) / (by * by)) as u8);
+    }
+    small
+}
+
+/// Das Symbol von Clawd.app in allen Größen als ICNS-Datei; jedes Bild ist ein PNG.
+pub fn icns() -> Vec<u8> {
+    let mut file = b"icns\0\0\0\0".to_vec();
+    for (kind, px) in ICNS_SIZES {
+        let png = mac_app(px).png().expect("PNG im Speicher");
+        file.extend(kind);
+        file.extend((png.len() as u32 + 8).to_be_bytes());
+        file.extend(png);
+    }
+    let len = file.len() as u32;
+    file[4..8].copy_from_slice(&len.to_be_bytes());
+    file
 }
 
 /// Das Symbol von Clawd.exe in allen Größen als ICO-Datei: 256 als PNG, die anderen als 32-Bit-Bilder,
@@ -221,5 +298,71 @@ mod tests {
         for (file, now) in file.iter().zip(&now) {
             assert_alike(file, now);
         }
+    }
+
+    fn is_orange([r, g, b, a]: [u8; 4]) -> bool {
+        a == 255 && r > 180 && (80..160).contains(&g) && b < 130
+    }
+
+    #[test]
+    fn menu_bar_icon_like_the_mac_app() {
+        let icon = menu_bar(2);
+        assert_eq!((icon.width, icon.height), (36, 24), "18 × 12 Punkte in doppelter Auflösung");
+        let used: Vec<u32> = (0..36).filter(|&x| opaque_column(&icon, x)).collect();
+        assert_eq!((used[0], used[used.len() - 1]), (2, 33), "ein Punkt Rand links und rechts");
+        assert!(!row_used(&icon, 1) && row_used(&icon, 2) && row_used(&icon, 21) && !row_used(&icon, 22));
+        assert_eq!(icon.pixel(10, 6)[3], 0, "Auge ausgestanzt");
+        assert!(is_orange(icon.pixel(18, 8)));
+    }
+
+    #[test]
+    fn mac_icon_matches_the_swift_geometry() {
+        let big = mac_app(1024);
+        assert_eq!((big.width, big.height), (1024, 1024));
+        for (x, y) in [(99, 512), (924, 512), (512, 99), (512, 924), (101, 101)] {
+            assert_eq!(big.pixel(x, y)[3], 0, "außerhalb der Kachel bei {x},{y}");
+        }
+        for (x, y) in [(101, 512), (922, 512), (512, 101), (512, 922)] {
+            assert_eq!(big.pixel(x, y)[3], 255, "Kachel bei {x},{y}");
+        }
+        let [top, bottom] = [big.pixel(512, 101), big.pixel(512, 922)];
+        assert!(top[0].abs_diff(54) <= 1 && bottom[0].abs_diff(23) <= 1, "Verlauf: {top:?} {bottom:?}");
+        // Die Figur: 16 × 10 Einheiten zu 28 Pixeln, genau in der Mitte.
+        let orange = |x, y| is_orange(big.pixel(x, y));
+        let columns: Vec<u32> = (0..1024).filter(|&x| (0..1024).step_by(4).any(|y| orange(x, y))).collect();
+        assert_eq!((columns[0], columns[columns.len() - 1]), (288, 735));
+        let rows: Vec<u32> = (0..1024).filter(|&y| (0..1024).step_by(4).any(|x| orange(x, y))).collect();
+        assert_eq!((rows[0], rows[rows.len() - 1]), (372, 651));
+    }
+
+    #[test]
+    fn small_mac_icons_keep_the_tile() {
+        let small = mac_app(32);
+        assert_eq!((small.width, small.height), (32, 32));
+        assert_eq!(small.pixel(1, 16)[3], 0, "Rand");
+        assert_eq!(small.pixel(5, 16)[3], 255, "Kachel");
+        assert!(is_orange(small.pixel(16, 14)), "{:?}", small.pixel(16, 14));
+        assert_eq!(mac_app(16).pixel(0, 0)[3], 0);
+    }
+
+    #[test]
+    fn icns_lists_every_size() {
+        let file = icns();
+        let be32 = |i: usize| u32::from_be_bytes(file[i..i + 4].try_into().unwrap()) as usize;
+        assert_eq!((&file[..4], be32(4)), (&b"icns"[..], file.len()));
+        let (mut at, mut found) = (8, Vec::new());
+        while at < file.len() {
+            let len = be32(at + 4);
+            let png = png::Decoder::new(std::io::Cursor::new(&file[at + 8..at + len])).read_info().unwrap();
+            assert_eq!(png.info().width, png.info().height);
+            found.push((String::from_utf8(file[at..at + 4].to_vec()).unwrap(), png.info().width));
+            at += len;
+        }
+        // Wie `iconutil` sie nennt: 16, 32, 128, 256 und 512 Punkte, je einfach und doppelt.
+        let expected = [
+            ("icp4", 16), ("ic11", 32), ("icp5", 32), ("ic12", 64), ("ic07", 128), ("ic13", 256), ("ic08", 256),
+            ("ic14", 512), ("ic09", 512), ("ic10", 1024),
+        ];
+        assert_eq!(found, expected.map(|(kind, px)| (kind.to_string(), px)));
     }
 }

@@ -209,6 +209,11 @@ impl World {
         self.stale || now - self.last_scan >= interval
     }
 
+    /// Vielleicht stehen jetzt ganz andere Fenster da (etwa auf einem anderen Space): gleich nachsehen.
+    pub fn windows_moved(&mut self) {
+        self.stale = true;
+    }
+
     /// Die sichtbaren Fenster von vorne nach hinten.
     pub fn set_windows(&mut self, windows: &[WindowInfo], now: f64) {
         self.stale = false;
@@ -791,6 +796,30 @@ mod tests {
         assert!((14.0 * 5.0..=800.0 - 14.0 * 5.0).contains(&p.x) && p.y == 25.0 + 4.0 * 5.0, "{p:?}");
         r.run(3.0);
         assert_eq!(r.first().pos().y, 600.0);
+    }
+
+    #[test]
+    fn a_change_of_space_makes_a_scan_due() {
+        let mut r = Run::with(1, vec![]);
+        r.perform(MenuAction::CallAll); // er fällt: Fenster zählen
+        r.step();
+        assert!(r.first().is_airborne());
+        let t = r.now;
+        r.world.set_windows(&[], t);
+        assert!(!r.world.scan_due(t + 0.01));
+        r.world.windows_moved();
+        assert!(r.world.scan_due(t + 0.01), "auf dem neuen Space stehen andere Fenster");
+    }
+
+    #[test]
+    fn a_vanished_pet_is_ignored() {
+        let mut r = Run::new(2);
+        r.perform(MenuAction::RemovePet(Some(99))); // das Menü war offen, der Clawd ist schon weg
+        assert_eq!(r.world.pets().len(), 2);
+        r.world.press(99, r.now, Point::default());
+        r.world.drag(99, r.now, Point::default());
+        r.world.release(99, r.now);
+        assert_eq!(r.world.pets().len(), 2);
     }
 
     #[test]

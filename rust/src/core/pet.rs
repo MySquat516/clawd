@@ -888,6 +888,11 @@ impl Pet {
         self.pressed
     }
 
+    /// Hält ihn gerade jemand mit der Maus hoch?
+    pub fn is_dragging(&self) -> bool {
+        self.dragging
+    }
+
     pub fn is_airborne(&self) -> bool {
         self.ground == Ground::Air
     }

@@ -12,6 +12,7 @@ mod view;
 
 use crate::core::geometry::{Point, Screen};
 use crate::core::ledges::WindowInfo;
+use crate::core::pet::Pet;
 use crate::core::settings::Settings;
 use crate::core::trace;
 use crate::core::world::{MenuAction, MenuEntry, World};
@@ -192,6 +193,16 @@ impl App {
 
     pub fn set_windows(&mut self, windows: &[WindowInfo], now: f64) {
         self.world.set_windows(windows, now);
+    }
+
+    /// Es könnten jetzt andere Fenster zu sehen sein: beim nächsten Bild danach fragen.
+    pub fn windows_moved(&mut self) {
+        self.world.windows_moved();
+    }
+
+    /// Hält gerade jemand einen Clawd mit der Maus hoch?
+    pub fn is_dragging(&self) -> bool {
+        self.world.pets().iter().any(Pet::is_dragging)
     }
 
     /// Neue Bildschirme oder ein neuer Maßstab: wer im Leeren steht, fällt neu herein; alles wird neu gemalt.
@@ -537,5 +548,19 @@ mod tests {
         run.choose(MenuAction::RemovePet(Some(ids[1])));
         let left: Vec<usize> = run.frame().pets.iter().map(|p| p.id).collect();
         assert_eq!(left, vec![ids[0]]);
+    }
+
+    #[test]
+    fn dragging_is_seen() {
+        let mut run = Run::new(1, false);
+        run.frames(4.0);
+        let (id, at) = (run.first().id(), run.first().pos());
+        assert!(!run.app.is_dragging());
+        run.app.press(id, run.now, at);
+        assert!(!run.app.is_dragging(), "nur gedrückt");
+        run.app.drag(id, run.now, Point::new(at.x + 5.0, at.y));
+        assert!(run.app.is_dragging());
+        run.app.release(id, run.now);
+        assert!(!run.app.is_dragging());
     }
 }

@@ -19,6 +19,7 @@ use crate::app::selftest::SelfTest;
 use crate::app::{App, Outcome, PetFrame, PixelRect, System, log};
 use crate::core::claude::ClaudeEvent;
 use crate::core::geometry::Point;
+use crate::core::hooks;
 use crate::core::settings::Settings;
 use crate::render;
 use layered::{LayeredWindow, register_class, wide};
@@ -596,12 +597,7 @@ pub fn claude_hooks(change: Option<bool>) -> Result<String, String> {
     if let Some(on) = change {
         sys.set_hooks(on)?;
     }
-    let events = sys.hook_events();
-    Ok(if events.is_empty() {
-        "Claude-Code-Hooks: aus".to_string()
-    } else {
-        format!("Claude-Code-Hooks: an ({} Ereignisse: {})", events.len(), events.join(", "))
-    })
+    Ok(hooks::status_line(&sys.hook_events()))
 }
 
 /// `--hook`: Claude Codes Eingabe als eine Zeile an das laufende Clawd. Still, auch wenn keins läuft.

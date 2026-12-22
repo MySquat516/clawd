@@ -30,17 +30,22 @@ impl Default for Settings {
 
 impl Settings {
     pub fn from_json(text: &str) -> Settings {
-        let defaults = Settings::default();
         let text = text.trim_start_matches('\u{feff}'); // UTF-8-BOM aus Windows PowerShell
-        let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else { return defaults };
-        let flag = |key: &str, default: bool| map.get(key).and_then(Value::as_bool).unwrap_or(default);
-        let pet_count = match map.get("petCount").and_then(Value::as_i64) {
+        let map = serde_json::from_str::<Value>(text).unwrap_or_default();
+        Settings::from_values(|key| map.get(key).cloned())
+    }
+
+    /// Aus einzelnen Werten mit den Namen der Mac-App, woher sie auch kommen.
+    pub fn from_values(get: impl Fn(&str) -> Option<Value>) -> Settings {
+        let defaults = Settings::default();
+        let flag = |key: &str, default: bool| get(key).and_then(|v| v.as_bool()).unwrap_or(default);
+        let pet_count = match get("petCount").and_then(|v| v.as_i64()) {
             Some(n) => n.clamp(1, MAX_PETS as i64) as usize,
             None => defaults.pet_count,
         };
         Settings {
             pet_count,
-            unit: map.get("unit").and_then(Value::as_f64).filter(|u| SIZES.contains(u)).unwrap_or(defaults.unit),
+            unit: get("unit").and_then(|v| v.as_f64()).filter(|u| SIZES.contains(u)).unwrap_or(defaults.unit),
             walk_on_windows: flag("walkOnWindows", defaults.walk_on_windows),
             thought_bubbles: flag("thoughtBubbles", defaults.thought_bubbles),
             follow_claude: flag("followClaude", defaults.follow_claude),
@@ -129,5 +134,17 @@ mod tests {
         assert_eq!(Settings::from_json(r#"{"unit":3}"#).unit, 3.0);
         assert!(!Settings::from_json(r#"{"followClaude":false}"#).follow_claude);
         assert_eq!(Settings::from_json("\u{feff}{\"petCount\":4}").pet_count, 4, "mit UTF-8-BOM gespeichert");
+    }
+
+    #[test]
+    fn values_from_the_swift_app() {
+        let get = |list: Vec<(&'static str, Value)>| {
+            Settings::from_values(move |key| list.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()))
+        };
+        let some = vec![("petCount", 3.into()), ("unit", 7.0.into()), ("walkOnWindows", false.into())];
+        let expected = Settings { pet_count: 3, unit: 7.0, walk_on_windows: false, ..Settings::default() };
+        assert_eq!(get(some), expected);
+        assert_eq!(get(vec![]), Settings::default(), "sie wurde nie benutzt");
+        assert_eq!(get(vec![("petCount", 99.into())]).pet_count, MAX_PETS);
     }
 }

@@ -29,8 +29,7 @@ impl EventKind {
         EventKind::SessionEnd,
     ];
 
-    /// Der Name auf dem Weg zum laufenden Clawd (wie `Kind.rawValue` in der Swift-App).
-    /// Der Name in Pipe-Zeilen und im Protokoll, wie in der Mac-App.
+    /// Der Name auf dem Weg zum laufenden Clawd und im Protokoll (wie `Kind.rawValue` in der Swift-App).
     pub fn name(self) -> &'static str {
         match self {
             EventKind::Prompt => "prompt",
@@ -86,22 +85,26 @@ impl ClaudeEvent {
         Some(Self::new(kind, text("session_id").unwrap_or("?"), tool))
     }
 
-    /// Eine Zeile für den Weg zum laufenden Clawd: nur Art, Sitzung und Werkzeug.
+    /// Was zum laufenden Clawd geht: nur Art, Sitzung und Werkzeug (wie `userInfo` in der Swift-App).
+    pub fn fields(&self) -> Vec<(&'static str, &str)> {
+        let mut fields = vec![("kind", self.kind.name()), ("session", self.session.as_str())];
+        fields.extend(self.tool.as_deref().map(|tool| ("tool", tool)));
+        fields
+    }
+
+    pub fn from_fields(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        Some(Self { kind: EventKind::from_name(&get("kind")?)?, session: get("session")?, tool: get("tool") })
+    }
+
+    /// Dasselbe als eine Zeile JSON.
     pub fn to_line(&self) -> String {
-        let mut map = Map::new();
-        map.insert("kind".into(), self.kind.name().into());
-        map.insert("session".into(), self.session.clone().into());
-        if let Some(tool) = &self.tool {
-            map.insert("tool".into(), tool.clone().into());
-        }
+        let map: Map<String, Value> = self.fields().into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         Value::Object(map).to_string()
     }
 
     pub fn from_line(line: &str) -> Option<Self> {
         let json: Value = serde_json::from_str(line.trim()).ok()?;
-        let kind = EventKind::from_name(json.get("kind")?.as_str()?)?;
-        let session = json.get("session")?.as_str()?;
-        Some(Self::new(kind, session, json.get("tool").and_then(Value::as_str)))
+        Self::from_fields(|key| json.get(key)?.as_str().map(str::to_string))
     }
 }
 
@@ -347,5 +350,21 @@ mod tests {
     fn powershell_runs_commands_like_bash() {
         // Unter Windows führt Claude Code Befehle mit dem Werkzeug „PowerShell“ aus (Testrunde auf dem PC).
         assert_eq!(verb_for_tool("PowerShell"), verb_for_tool("Bash"));
+    }
+
+    #[test]
+    fn fields_round_trip_like_the_swift_app() {
+        let lookup = |fields: Vec<(&'static str, String)>| {
+            move |key: &str| fields.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone())
+        };
+        let read = ev(ToolStart, "s1", Some("Read"));
+        let fields: Vec<_> = read.fields().into_iter().map(|(k, v)| (k, v.to_string())).collect();
+        assert_eq!(fields, [("kind", "toolStart".into()), ("session", "s1".into()), ("tool", "Read".into())]);
+        assert_eq!(ClaudeEvent::from_fields(lookup(fields)), Some(read));
+
+        assert_eq!(ev(Stop, "s1", None).fields().len(), 2, "ohne Werkzeug kein Feld dafür");
+        assert_eq!(ClaudeEvent::from_fields(lookup(vec![("kind", "stop".into())])), None, "ohne Sitzung");
+        let odd = vec![("kind", "fliegen".into()), ("session", "s1".into())];
+        assert_eq!(ClaudeEvent::from_fields(lookup(odd)), None, "unbekannte Art");
     }
 }
