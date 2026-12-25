@@ -46,6 +46,19 @@ pub fn report_line(elapsed: f64, frames: u64, cpu_now: f64, warm: Option<(f64, f
     )
 }
 
+/// Bisher verbrauchte Rechenzeit dieses Programms in Sekunden.
+#[cfg(unix)]
+pub fn cpu_seconds() -> f64 {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+    let ok = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0;
+    if !ok {
+        return 0.0;
+    }
+    let usage = unsafe { usage.assume_init() };
+    let secs = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
+    secs(usage.ru_utime) + secs(usage.ru_stime)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

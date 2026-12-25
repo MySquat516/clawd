@@ -18,6 +18,10 @@ pub enum Command {
     /// Das Symbol von Clawd.app als ICNS-Datei schreiben (macht `pack.sh`).
     RenderIcns(PathBuf),
     Version,
+    /// Linux: Clawd in den Benutzerordner legen und ins Startmenü eintragen.
+    Install,
+    /// Linux: alles davon wieder entfernen.
+    Uninstall,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,10 +67,13 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Err("--render-icns braucht einen Dateinamen, zum Beispiel: --render-icns clawd.icns".to_string())
         }
         ["--version"] => Ok(Command::Version),
+        ["--install"] => Ok(Command::Install),
+        ["--uninstall"] => Ok(Command::Uninstall),
         _ => Err(format!(
             "Unbekannter Aufruf: {}\nMöglich sind: --selftest, --debug, --probe <Sekunden>, \
              --claude-hooks an|aus|status, --render-sheet <Datei.png>, \
-             --render-ico <Datei.ico>, --render-icns <Datei.icns>, --version",
+             --render-ico <Datei.ico>, --render-icns <Datei.icns>, --version, \
+             unter Linux auch --install und --uninstall",
             args.join(" ")
         )),
     }
@@ -154,6 +161,13 @@ mod tests {
     #[test]
     fn unknown_is_an_error_in_german() {
         assert!(parse(&args(&["--quatsch"])).unwrap_err().contains("Unbekannt"));
+    }
+
+    #[test]
+    fn install_and_uninstall() {
+        assert_eq!(parse(&args(&["--install"])), Ok(Command::Install));
+        assert_eq!(parse(&args(&["--uninstall"])), Ok(Command::Uninstall));
+        assert!(parse(&args(&["--install", "/opt"])).is_err());
     }
 
     #[test]

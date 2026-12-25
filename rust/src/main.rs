@@ -55,6 +55,8 @@ fn main() -> ExitCode {
             .write_png(&path)
             .map(|()| println!("Posenbogen gezeichnet: {}", path.display()))
             .map_err(|e| format!("Konnte {} nicht schreiben: {e}", path.display())),
+        cli::Command::Install => platform::install().map(|text| println!("{text}")),
+        cli::Command::Uninstall => platform::uninstall().map(|text| println!("{text}")),
         cli::Command::RenderIco(path) => write_icon(&path, &render::icon::ico()),
         cli::Command::RenderIcns(path) => write_icon(&path, &render::icon::icns()),
     };

@@ -6,7 +6,9 @@
 //! geht über den schmalen Trait `System`. Pixel sind Gerätepixel: Punkte mal `scale`.
 
 pub mod log;
+pub mod mask;
 pub mod message;
+pub mod popup;
 pub mod selftest;
 mod view;
 

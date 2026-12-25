@@ -1,4 +1,4 @@
-//! Es läuft immer nur ein Clawd. Auf dem Mac (und später unter Linux) hält das laufende eine Sperre auf
+//! Es läuft immer nur ein Clawd. Auf dem Mac und unter Linux hält das laufende eine Sperre auf
 //! eine Datei. Das System löst sie, sobald das Programm endet, auch nach einem Absturz.
 
 use std::fs::{self, File, TryLockError};
@@ -32,7 +32,15 @@ mod tests {
         assert!(first.is_some(), "der Ordner entsteht von selbst");
         assert!(claim(&path).unwrap().is_none(), "läuft schon");
         drop(first);
-        assert!(claim(&path).unwrap().is_some(), "wieder frei");
+        // Startet ein anderer Test gerade ein Programm, hält dessen Kopie die Sperre noch einen Moment.
+        let mut again = claim(&path).unwrap();
+        for _ in 0..100 {
+            if again.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                again = claim(&path).unwrap();
+            }
+        }
+        assert!(again.is_some(), "wieder frei");
         std::fs::write(dir.join("datei"), "").unwrap();
         assert!(claim(&dir.join("datei").join("clawd.lock")).unwrap_err().contains("clawd.lock"));
         std::fs::remove_dir_all(&dir).unwrap();

@@ -1,15 +1,17 @@
 //! Schreibt `LIZENZEN.txt`: die Lizenztexte aller Bausteine, die in Clawd stecken, und der Schrift.
-//! Die ZIP-Dateien für Windows und Mac legen sie bei, denn das verlangen die Lizenzen.
+//! Alle Downloads legen sie bei, denn das verlangen die Lizenzen.
 //!
 //! `cargo run --example lizenzen` schreibt die Datei neu, mit `-- --check` prüft es nur, ob sie stimmt.
-//! Die Lizenzen der Standardbibliothek von Rust legen `pack.ps1` und `pack.sh` aus der benutzten Rust-Version dazu.
+//! Die Lizenzen der Standardbibliothek von Rust legen `pack.ps1`, `pack.sh` und `pack-linux.sh` aus der benutzten
+//! Rust-Version dazu.
 
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-const TARGETS: [&str; 3] = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc", "aarch64-apple-darwin"];
+const TARGETS: [&str; 4] =
+    ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-unknown-linux-musl"];
 /// Die Bausteine von hier bringen ihren Lizenztext nicht mit; er liegt in `assets/licenses/objc2.txt`.
 const OBJC2: &str = "https://github.com/madsmtm/objc2";
 const LINE: &str = "------------------------------------------------------------------------------";
@@ -50,7 +52,7 @@ fn text(root: &Path) -> Result<String, String> {
             licenses.entry(license).or_default().insert(name);
         }
     }
-    let font = read("assets/fonts/OFL.txt")?;
+    let (font, musl) = (read("assets/fonts/OFL.txt")?, read("assets/licenses/musl.txt")?);
 
     let mut sections: Vec<(String, String)> = licenses
         .into_iter()
@@ -58,10 +60,11 @@ fn text(root: &Path) -> Result<String, String> {
         .collect();
     sections.sort();
     sections.insert(0, ("JetBrains Mono (die Schrift in den Sprechblasen)".into(), tidy(&font)));
+    sections.push(("musl (die C-Bibliothek, nur unter Linux)".into(), tidy(&musl)));
     let mut out = String::from(
         "Clawd selbst steht unter der MIT-Lizenz (siehe Clawd.txt).\n\
-         In Clawd stecken außerdem diese freien Bausteine, die mit „objc2“ im Namen, block2 und dispatch2\n\
-         nur auf dem Mac. Danke an alle, die sie geschrieben haben!\n\
+         In Clawd stecken außerdem diese freien Bausteine, je nach System ein Teil davon.\n\
+         Danke an alle, die sie geschrieben haben!\n\
          Die Lizenzen der Standardbibliothek von Rust liegen im Ordner Rust.\n",
     );
     for (names, license) in sections {
@@ -118,7 +121,7 @@ fn crates(root: &Path, target: &str) -> Result<Vec<(String, String, String)>, St
 fn license_text(dir: &Path) -> Option<String> {
     let mut names: Vec<String> =
         std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
-    names.retain(|n| n.to_lowercase().starts_with("licen"));
+    names.retain(|n| n.to_lowercase().contains("licen")); // auch „UNLICENSE“
     names.sort_by_key(|n| (!n.to_lowercase().contains("mit"), n.clone()));
     Some(tidy(&std::fs::read_to_string(dir.join(names.first()?)).ok()?))
 }

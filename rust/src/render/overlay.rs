@@ -19,7 +19,7 @@ const OUTLINE: Rgba = Rgba::new(20, 20, 20, 255);
 const HEART_ROWS: [&str; 6] = [".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."];
 
 /// Füllung, Rand und Worte einer Blase im dunklen oder hellen Erscheinungsbild.
-fn bubble_colors(dark: bool) -> (Rgba, Rgba, Rgba) {
+pub fn bubble_colors(dark: bool) -> (Rgba, Rgba, Rgba) {
     if dark {
         (Rgba::new(33, 31, 28, 245), Rgba::new(255, 255, 255, 41), Rgba::new(237, 237, 237, 255))
     } else {

@@ -10,8 +10,8 @@ mod scan;
 mod screens;
 mod system;
 
-use super::RunOptions;
-use super::meter::Meter;
+use super::{RunOptions, seed};
+use super::meter::{Meter, cpu_seconds};
 use super::single;
 use crate::app::message::Message;
 use crate::app::selftest::SelfTest;
@@ -41,7 +41,7 @@ use panel::{Panel, Place};
 use screens::Layout;
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 use system::MacSystem;
 
 /// Die Fenster eines Clawds: die Figur fängt Klicks, die Blase nie.
@@ -562,22 +562,4 @@ impl State {
             if holding { NSCursor::closedHandCursor().push() } else { NSCursor::pop_class() }
         }
     }
-}
-
-/// Ein Startwert für den Zufall: jedes Mal anders.
-fn seed() -> u64 {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
-    nanos ^ u64::from(std::process::id()).rotate_left(32)
-}
-
-/// Bisher verbrauchte Rechenzeit dieses Programms in Sekunden.
-fn cpu_seconds() -> f64 {
-    let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
-    let ok = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0;
-    if !ok {
-        return 0.0;
-    }
-    let usage = unsafe { usage.assume_init() };
-    let secs = |t: libc::timeval| t.tv_sec as f64 + f64::from(t.tv_usec) / 1e6;
-    secs(usage.ru_utime) + secs(usage.ru_stime)
 }
